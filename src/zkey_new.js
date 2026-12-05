@@ -215,12 +215,27 @@ export default async function newZKey(r1csName, ptauName, zkeyName, logger) {
             return buffV.getUint32(0, true);
         }
 
+        // A signal repeated in a linear combination is not read in the same way by all the tools
+        const lcSignals = new Set();
+        function r1cs_readSignal(c) {
+            const s = r1cs_readULE32();
+            if (s >= r1cs.nVars) {
+                throw new Error(`r1cs file is not valid. Signal ${s} of constraint ${c} is out of range`);
+            }
+            if (lcSignals.has(s)) {
+                throw new Error(`r1cs file is not valid. Signal ${s} is repeated in a linear combination of constraint ${c}`);
+            }
+            lcSignals.add(s);
+            return s;
+        }
+
         const coefs = new BigArray();
         for (let c=0; c<r1cs.nConstraints; c++) {
             if ((logger)&&(c%10000 == 0)) logger.debug(`processing constraints: ${c}/${r1cs.nConstraints}`);
             const nA = r1cs_readULE32();
+            lcSignals.clear();
             for (let i=0; i<nA; i++) {
-                const s = r1cs_readULE32();
+                const s = r1cs_readSignal(c);
                 const coefp = r1csPos;
                 r1csPos += curve.Fr.n8;
 
@@ -242,8 +257,9 @@ export default async function newZKey(r1csName, ptauName, zkeyName, logger) {
             }
 
             const nB = r1cs_readULE32();
+            lcSignals.clear();
             for (let i=0; i<nB; i++) {
-                const s = r1cs_readULE32();
+                const s = r1cs_readSignal(c);
                 const coefp = r1csPos;
                 r1csPos += curve.Fr.n8;
 
@@ -270,8 +286,9 @@ export default async function newZKey(r1csName, ptauName, zkeyName, logger) {
             }
 
             const nC = r1cs_readULE32();
+            lcSignals.clear();
             for (let i=0; i<nC; i++) {
-                const s = r1cs_readULE32();
+                const s = r1cs_readSignal(c);
                 const coefp = r1csPos;
                 r1csPos += curve.Fr.n8;
 
