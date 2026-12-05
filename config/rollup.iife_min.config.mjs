@@ -1,4 +1,4 @@
-import config from './rollup.iife.config';
+import config from "./rollup.iife.config.mjs";
 import { terser } from "rollup-plugin-terser";
 
 export default {

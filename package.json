@@ -30,8 +30,8 @@
     "build": "npm run buildcjs && npm run buildcli && npm run buildiife && npm run buildiifemin && npm run buildesm",
     "buildcjs": "rollup -c config/rollup.cjs.config.js",
     "buildcli": "rollup -c config/rollup.cli.config.js",
-    "buildiife": "BROWSER=true rollup -c config/rollup.iife.config.js",
-    "buildiifemin": "BROWSER=true rollup -c config/rollup.iife_min.config.js",
+    "buildiife": "BROWSER=true rollup -c config/rollup.iife.config.mjs",
+    "buildiifemin": "BROWSER=true rollup -c config/rollup.iife_min.config.mjs",
     "buildesm": "BROWSER=true rollup -c config/rollup.browser.esm.config"
   },
   "bin": {
@@ -76,6 +76,6 @@
     "mocha": "^11.8.0",
     "rollup": "^2.36.2",
     "rollup-plugin-terser": "^7.0.2",
-    "rollup-plugin-visualizer": "^5.6.0"
+    "rollup-plugin-visualizer": "^7.3.0"
   }
 }
