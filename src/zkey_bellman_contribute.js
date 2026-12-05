@@ -39,7 +39,7 @@ import * as fastFile from "fastfile";
 import { blake2b } from "@noble/hashes/blake2b";
 import * as utils from "./zkey_utils.js";
 import * as misc from "./misc.js";
-import { applyKeyToChallengeSection } from "./mpc_applykey.js";
+import { applyKeyToChallengeSection, assertValidPoints } from "./mpc_applykey.js";
 import { hashPubKey } from "./zkey_utils.js";
 import { hashToG2 as hashToG2 } from "./keypair.js";
 
@@ -60,10 +60,13 @@ export default async function bellmanContribute(curve, challengeFilename, respon
     await copy(sG1); // beta1
     await copy(sG2); // beta2
     await copy(sG2); // gamma2
+    // The delta points are multiplied by the private key, so they must be valid points of the group
     const oldDelta1 = await readG1();
+    await assertValidPoints(curve, "G1", oldDelta1, "delta1");
     const delta1 = curve.G1.timesFr(oldDelta1, delta);
     await writeG1(delta1);
     const oldDelta2 = await readG2();
+    await assertValidPoints(curve, "G2", oldDelta2, "delta2");
     const delta2 = curve.G2.timesFr(oldDelta2, delta);
     await writeG2(delta2);
 

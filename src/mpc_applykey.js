@@ -18,6 +18,88 @@
 */
 
 import * as binFileUtils from "@iden3/binfileutils";
+import { Scalar } from "ffjavascript";
+
+/*
+    The points of a ceremony file are produced by other parties (the coordinator or the previous
+    contributors). The group operations assume that their operands are elements of the group of order r
+    and do not check it, so the points are validated before a contribution is applied to them.
+
+    This function throws an error unless every point of the buffer:
+        - Has canonical coordinates (lower than the base field modulus)
+        - Is the point at infinity or fulfills the curve equation
+        - Belongs to the subgroup of order r (only needed in the groups that have a cofactor)
+
+    buffLEM: Points in affine coordinates (little endian montgomery), as stored in the ptau and zkey files.
+*/
+export async function assertValidPoints(curve, groupName, buffLEM, sectionName) {
+    const G = curve[groupName];
+    const n8 = curve.F1.n8;             // Size of a base field element
+    const sF = G.F.n8;                  // Size of a coordinate
+    const sG = sF*2;                    // Size of an affine point
+
+    if (!(buffLEM instanceof Uint8Array) || (buffLEM.byteLength % sG != 0)) {
+        throw new Error(`${sectionName}: Invalid buffer of ${groupName} points`);
+    }
+
+    const nPoints = buffLEM.byteLength / sG;
+    const qLE = new Uint8Array(n8);
+    Scalar.toRprLE(qLE, 0, curve.q, n8);
+
+    for (let i=0; i<nPoints; i++) {
+        const o = i*sG;
+        for (let c=o; c<o+sG; c+=n8) {
+            if (!isLowerThan(buffLEM, c, qLE)) {
+                throw new Error(`${sectionName}: Point ${i} is not valid. It has a non canonical coordinate`);
+            }
+        }
+        const P = buffLEM.subarray(o, o+sG);
+        if (!G.op1Bool("_isZeroAffine", P) && !G.op1Bool("_inCurveAffine", P)) {
+            throw new Error(`${sectionName}: Point ${i} is not valid. It is not in the curve`);
+        }
+    }
+
+    if (G.cofactor) {
+        // A point P of the curve is in the subgroup of order r if r*P == 0, that is, if (r-1)*P == -P.
+        // r-1 is the element -1 of Fr, so the multiplication can be done in parallel with batchApplyKey.
+        const buffNeg = await G.batchApplyKey(buffLEM, curve.Fr.negone, curve.Fr.one);
+        for (let i=0; i<nPoints; i++) {
+            if (!isNegatedPoint(buffLEM, buffNeg, i*sG, sF, n8, qLE)) {
+                throw new Error(`${sectionName}: Point ${i} is not valid. It is not in the subgroup of order r`);
+            }
+        }
+    }
+}
+
+// Checks that the little endian integer of buff at offset o is lower than qLE
+function isLowerThan(buff, o, qLE) {
+    for (let i=qLE.length-1; i>=0; i--) {
+        if (buff[o+i] < qLE[i]) return true;
+        if (buff[o+i] > qLE[i]) return false;
+    }
+    return false;
+}
+
+// Checks that the affine point of buffNeg at offset o is the negation of the one of buffP: (x, y) -> (x, -y)
+function isNegatedPoint(buffP, buffNeg, o, sF, n8, qLE) {
+    for (let i=o; i<o+sF; i++) {
+        if (buffP[i] != buffNeg[i]) return false;
+    }
+    // The y coordinates are opposite if each of their base field elements are both zero or add up to q
+    for (let c=o+sF; c<o+2*sF; c+=n8) {
+        let carry = 0;
+        let nonZero = 0;
+        let addUpToQ = true;
+        for (let i=0; i<n8; i++) {
+            const s = buffP[c+i] + buffNeg[c+i] + carry;
+            nonZero |= s;
+            if ((s & 0xFF) != qLE[i]) addUpToQ = false;
+            carry = s >> 8;
+        }
+        if (nonZero && !(addUpToQ && carry == 0)) return false;
+    }
+    return true;
+}
 
 /*
     This function creates a new section in the fdTo file with id idSection.
@@ -41,6 +123,7 @@ export async function applyKeyToSection(fdOld, sections, fdNew, idSection, curve
         const n= Math.min(nPoints - i, MAX_CHUNK_SIZE);
         let buff;
         buff = await fdOld.read(n*sG);
+        await assertValidPoints(curve, groupName, buff, sectionName);
         buff = await G.batchApplyKey(buff, t, inc);
         await fdNew.write(buff);
         t = curve.Fr.mul(t, curve.Fr.exp(inc, n));
@@ -62,6 +145,7 @@ export async function applyKeyToChallengeSection(fdOld, fdNew, responseHasher, c
         const n= Math.min(nPoints-i, chunkSize );
         const buffInU = await fdOld.read(n * sG);
         const buffInLEM = await G.batchUtoLEM(buffInU);
+        await assertValidPoints(curve, groupName, buffInLEM, sectionName);
         const buffOutLEM = await G.batchApplyKey(buffInLEM, t, inc);
         let buffOut;
         if (formatOut == "COMPRESSED") {
