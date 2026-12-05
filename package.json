@@ -71,11 +71,11 @@
     "@rollup/plugin-json": "^4.1.0",
     "@rollup/plugin-node-resolve": "^14.0.0",
     "@rollup/plugin-replace": "^4.0.0",
+    "@rollup/plugin-terser": "^1.1.0",
     "@rollup/plugin-virtual": "^3.1.0",
     "eslint": "^8.7.0",
     "mocha": "^11.8.0",
     "rollup": "^2.36.2",
-    "rollup-plugin-terser": "^7.0.2",
     "rollup-plugin-visualizer": "^7.3.0"
   }
 }
