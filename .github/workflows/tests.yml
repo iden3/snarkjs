@@ -6,8 +6,28 @@ on:
   pull_request:
 
 jobs:
+  node-versions:
+    name: Supported Node.js LTS versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      lts: ${{ steps.lts.outputs.versions }}
+
+    steps:
+      # Every Node.js version that is LTS today and has not reached its end of life,
+      # taken from the release schedule of the Node.js Release Working Group
+      - name: Read the Node.js release schedule
+        id: lts
+        run: |
+          versions=$(curl -fsSL https://raw.githubusercontent.com/nodejs/Release/main/schedule.json \
+            | jq -c --arg today "$(date -u +%F)" \
+              '[to_entries[] | select(.value.lts != null and .value.lts <= $today and .value.end >= $today) | .key | ltrimstr("v") | tonumber]')
+          echo "Supported Node.js LTS versions: $versions"
+          echo "versions=$versions" >> "$GITHUB_OUTPUT"
+
   test:
     name: Test
+    needs: node-versions
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
 
@@ -15,7 +35,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        node-version: [lts/*, lts/-1]
+        node-version: ${{ fromJSON(needs.node-versions.outputs.lts) }}
 
     steps:
       - name: Checkout project
@@ -69,6 +89,7 @@ jobs:
 
   test-browser:
     name: Test browser
+    needs: node-versions
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
 
@@ -76,7 +97,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        node-version: [lts/*]
+        node-version: ${{ fromJSON(needs.node-versions.outputs.lts) }}
 
     steps:
       - name: Checkout project
@@ -92,6 +113,12 @@ jobs:
       - name: Install browser dependencies
         working-directory: browser_tests
         run: npm ci
+
+      # Recent versions of npm do not run the install scripts that are not allowed explicitly,
+      # so the postinstall of puppeteer may not download the browser
+      - name: Install Chrome for puppeteer
+        working-directory: browser_tests
+        run: npx puppeteer browsers install chrome
 
       - name: Run browser tests
         working-directory: browser_tests
