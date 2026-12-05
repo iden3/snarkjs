@@ -106,6 +106,8 @@ You'll be prompted to enter some random text to provide an extra source of entro
 
 `name` can be anything you want, and is just included for reference (it will be printed when you verify the file (step 5).
 
+Before it applies your contribution, `contribute` checks that all the points it updates are valid points of the curve, and stops if one is not. It does not verify the previous contributions, so if you did not create the input file yourself, verify it with `snarkjs powersoftau verify` (step 5) before you contribute to it.
+
 ### 3. Provide a second contribution
 ```sh
 snarkjs powersoftau contribute pot14_0001.ptau pot14_0002.ptau --name="Second contribution" -v -e="some random text"
@@ -384,6 +386,8 @@ snarkjs zkey contribute circuit_0000.zkey circuit_0001.zkey --name="1st Contribu
 The `zkey contribute` command creates a `zkey` file with a new contribution.
 
 As in phase 1, you'll be prompted to enter some random text to provide an extra source of entropy.
+
+Also as in phase 1, `zkey contribute` checks the points it updates before it applies your contribution, but it does not verify the previous contributions. If you did not create the input file yourself, verify it with `snarkjs zkey verify` (step 19) before you contribute to it.
 
 
 ### 17. Provide a second contribution
