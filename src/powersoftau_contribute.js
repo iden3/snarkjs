@@ -29,6 +29,7 @@ import * as utils from "./powersoftau_utils.js";
 import * as keyPair from "./keypair.js";
 import * as binFileUtils from "@iden3/binfileutils";
 import * as misc from "./misc.js";
+import { assertValidPoints } from "./mpc_applykey.js";
 
 export default async function contribute(oldPtauFilename, newPTauFilename, name, entropy, logger) {
 
@@ -132,6 +133,7 @@ export default async function contribute(oldPtauFilename, newPTauFilename, name,
             if (logger) logger.debug(`processing: ${sectionName}: ${i}/${NPoints}`);
             const n= Math.min(NPoints-i, chunkSize );
             const buffIn = await fdOld.read(n * sG);
+            await assertValidPoints(curve, groupName, buffIn, sectionName);
             const buffOutLEM = await G.batchApplyKey(buffIn, t, inc);
 
             /* Code to test the case where we don't have the 2^m-2 component
