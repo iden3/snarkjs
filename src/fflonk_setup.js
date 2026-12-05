@@ -172,21 +172,21 @@ export default async function fflonkSetup(r1csFilename, ptauFilename, zkeyFilena
             if ((logger) && (i !== 0) && (i % 500000 === 0)) {
                 logger.info(`    processing r1cs constraints ${i}/${r1cs.nConstraints}`);
             }
-            const [constraints, additions] = r1csProcessor.processR1csConstraint(settings, ...readConstraint());
+            const [constraints, additions] = r1csProcessor.processR1csConstraint(settings, ...readConstraint(i));
 
             plonkConstraints.push(...constraints);
             plonkAdditions.push(...additions);
         }
 
-        function readConstraint() {
+        function readConstraint(idConstraint) {
             const c = [];
-            c[0] = readLC();
-            c[1] = readLC();
-            c[2] = readLC();
+            c[0] = readLC(idConstraint);
+            c[1] = readLC(idConstraint);
+            c[2] = readLC(idConstraint);
             return c;
         }
 
-        function readLC() {
+        function readLC(idConstraint) {
             const lc = {};
 
             const buffUL32 = bR1cs.slice(bR1csPos, bR1csPos + 4);
@@ -200,6 +200,13 @@ export default async function fflonkSetup(r1csFilename, ptauFilename, zkeyFilena
             for (let i = 0; i < nIdx; i++) {
                 const idx = buffV.getUint32(i * (4 + r1cs.n8), true);
                 const val = r1cs.F.fromRprLE(buff, i * (4 + r1cs.n8) + 4);
+                // A signal repeated in a linear combination is not read in the same way by all the tools
+                if (idx >= r1cs.nVars) {
+                    throw new Error(`r1cs file is not valid. Signal ${idx} of constraint ${idConstraint} is out of range`);
+                }
+                if (typeof lc[idx] !== "undefined") {
+                    throw new Error(`r1cs file is not valid. Signal ${idx} is repeated in a linear combination of constraint ${idConstraint}`);
+                }
                 lc[idx] = val;
             }
             return lc;
