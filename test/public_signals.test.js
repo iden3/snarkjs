@@ -71,6 +71,13 @@ describe("Public signals validation", function () {
                 assert.strictEqual(await verify(null), false);
             });
 
+            it ("should reject a sparse array of public signals", async () => {
+                const sparse = [...publicSignals];
+                delete sparse[0];
+                assert.strictEqual(await verify(sparse), false);
+                assert.strictEqual(await verify(new Array(publicSignals.length)), false);
+            });
+
             for (const [description, encode] of NOT_CANONICAL) {
                 it (`should reject a public signal encoded as ${description}`, async () => {
                     assert.strictEqual(await verify(replaceFirst(encode(BigInt(publicSignals[0])))), false);

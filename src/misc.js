@@ -246,7 +246,12 @@ export function byteArray2hex(byteArray) {
 // with a canonical decimal or hexadecimal number. Any other value must be rejected, because it would
 // not be parsed in the same way by the range check, by the encoding and by the application.
 export function isBigIntArray(o, n) {
-    return Array.isArray(o) && (o.length == n) && o.every((e) => typeof e === "bigint");
+    if (!Array.isArray(o) || o.length != n) return false;
+    // Check every index, because every() skips the empty slots of a sparse array
+    for (let i = 0; i < n; i++) {
+        if (typeof o[i] !== "bigint") return false;
+    }
+    return true;
 }
 
 export function stringifyBigIntsWithField(Fr, o) {
