@@ -13,7 +13,7 @@
     "ethers": "^5.7.2",
     "ffjavascript": "^0.2.63",
     "hardhat": "2.18.3",
-    "mocha": "^10.2.0",
+    "mocha": "^11.8.0",
     "snarkjs": "file:.."
   }
 }
