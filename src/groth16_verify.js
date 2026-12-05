@@ -20,6 +20,7 @@
 /* Implementation of this paper: https://eprint.iacr.org/2016/260.pdf */
 import { Scalar } from "ffjavascript";
 import * as curves from "./curves.js";
+import { isBigIntArray } from "./misc.js";
 import {  utils }   from "ffjavascript";
 const {unstringifyBigInts} = utils;
 
@@ -37,14 +38,15 @@ export default async function groth16Verify(_vk_verifier, _publicSignals, _proof
 
     const curve = await curves.getCurveFromName(vk_verifier.curve);
 
-    const IC0 = curve.G1.fromObject(vk_verifier.IC[0]);
-    const IC = new Uint8Array(curve.G1.F.n8*2 * publicSignals.length);
-    const w = new Uint8Array(curve.Fr.n8 * publicSignals.length);
-
-    if (!publicInputsAreValid(curve, publicSignals)) {
+    // There must be exactly one public signal for each IC point but the first one
+    if (!isBigIntArray(publicSignals, vk_verifier.IC.length - 1) || !publicInputsAreValid(curve, publicSignals)) {
         if (logger) logger.error("Public inputs are not valid.");
         return false;
     }
+
+    const IC0 = curve.G1.fromObject(vk_verifier.IC[0]);
+    const IC = new Uint8Array(curve.G1.F.n8*2 * publicSignals.length);
+    const w = new Uint8Array(curve.Fr.n8 * publicSignals.length);
 
     for (let i=0; i<publicSignals.length; i++) {
         const buffP = curve.G1.fromObject(vk_verifier.IC[i+1]);
