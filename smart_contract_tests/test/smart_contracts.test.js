@@ -62,6 +62,14 @@ describe("Smart contracts test suite", function () {
         )).to.be.equal(true);
     });
 
+    it("Plonk smart contract 1 aliased input", async () => {
+        expect(await plonkVerify(
+            path.join("../test", "plonk_circuit", "circuit.r1cs"),
+            path.join("../test", "plonk_circuit", "witness.wtns"),
+            true
+        )).to.be.equal(false);
+    });
+
     it("Plonk smart contract 3 inputs", async () => {
         expect(await plonkVerify(
             path.join("../test", "circuit2", "circuit.r1cs"),
@@ -74,6 +82,14 @@ describe("Smart contracts test suite", function () {
             path.join("../test", "fflonk", "circuit.r1cs"),
             path.join("../test", "fflonk", "witness.wtns")
         )).to.be.equal(true);
+    });
+
+    it("Fflonk smart contract 1 aliased input", async () => {
+        expect(await fflonkVerify(
+            path.join("../test", "fflonk", "circuit.r1cs"),
+            path.join("../test", "fflonk", "witness.wtns"),
+            true
+        )).to.be.equal(false);
     });
 
     it("Fflonk smart contract 3 inputs", async () => {
@@ -138,7 +154,7 @@ describe("Smart contracts test suite", function () {
         return await verifierContract.verifyProof(proofA, proofB, proofC, pi_with_alias);
     }
 
-    async function plonkVerify(r1csFilename, wtnsFilename) {
+    async function plonkVerify(r1csFilename, wtnsFilename, aliased = false) {
         const solidityVerifierFilename = path.join("contracts", "plonk.sol");
 
         const zkeyFilename = { type: "mem" };
@@ -187,10 +203,12 @@ describe("Smart contracts test suite", function () {
                 ethers.utils.hexZeroPad(ethers.BigNumber.from(proofJson.eval_zw).toHexString(), 32),
             ];
 
+        if (aliased) return await verifyAliased(proof, publicInputs);
+
         return await verifierContract.verifyProof(proof, publicInputs);
     };
 
-    async function fflonkVerify(r1csFilename, wtnsFilename) {
+    async function fflonkVerify(r1csFilename, wtnsFilename, aliased = false) {
         const solidityVerifierFilename = path.join("contracts", "fflonk.sol");
 
         const zkeyFilename = { type: "mem" };
@@ -240,6 +258,24 @@ describe("Smart contracts test suite", function () {
                 ethers.utils.hexZeroPad(ethers.BigNumber.from(evaluations.inv).toHexString(), 32),
             ];
 
+        if (aliased) return await verifyAliased(proof, publicInputs);
+
         return await verifierContract.verifyProof(proof, publicInputs);
     };
+
+    // Verifies the proof replacing the first public input by an alias of it (the same value modulo r).
+    // A proof made by the prover of snarkjs is never valid for the alias, because the challenges are
+    // computed from the public inputs. So the call is traced to assert that the alias is rejected by
+    // the range check of the public inputs, that is, before any challenge is computed.
+    async function verifyAliased(proof, publicInputs) {
+        const pi_with_alias = [...publicInputs];
+        pi_with_alias[0] = BigInt(publicInputs[0]) + curve.r;
+
+        const call = await verifierContract.populateTransaction.verifyProof(proof, pi_with_alias);
+        const trace = await ethers.provider.send("debug_traceCall", [call, "latest", { disableMemory: true, disableStorage: true }]);
+        const hashes = trace.structLogs.filter((step) => step.op == "KECCAK256" || step.op == "SHA3");
+        expect(hashes.length).to.be.equal(0);
+
+        return await verifierContract.verifyProof(proof, pi_with_alias);
+    }
 });
