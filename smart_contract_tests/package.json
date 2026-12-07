@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "mocha"
+    "test": "mocha && npm run test:pre-prague",
+    "test:pre-prague": "mocha --require ./test/utils/pre_prague.cjs \"test/bls12381_*.test.js\""
   },
   "devDependencies": {
     "@nomiclabs/hardhat-ethers": "^2.2.3",

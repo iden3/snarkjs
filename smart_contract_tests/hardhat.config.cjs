@@ -24,6 +24,13 @@ module.exports = {
             },
         ]
     },
+    networks: {
+        hardhat: {
+            // The BLS12-381 verifiers need the EIP-2537 precompiles (Prague onwards).
+            // HARDHAT_HARDFORK lets a test run on an older fork to check they fail closed.
+            hardfork: process.env.HARDHAT_HARDFORK || "prague"
+        }
+    },
     paths: {
         sources: "./contracts",
         tests: "./test",

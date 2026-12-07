@@ -18,6 +18,7 @@
 */
 import {  utils }   from "ffjavascript";
 const { unstringifyBigInts} = utils;
+import { g1Words, g2Words, publicSignalsWords, wordsToArray } from "./solidity_utils.js";
 
 function p256(n) {
     let nstr = n.toString(16);
@@ -29,6 +30,8 @@ function p256(n) {
 export default async function groth16ExportSolidityCallData(_proof, _pub) {
     const proof = unstringifyBigInts(_proof);
     const pub = unstringifyBigInts(_pub);
+
+    if (proof.curve == "bls12381") return groth16ExportSolidityCallDataBls12381(proof, pub);
 
     let inputs = "";
     for (let i=0; i<pub.length; i++) {
@@ -43,4 +46,13 @@ export default async function groth16ExportSolidityCallData(_proof, _pub) {
         `[${inputs}]`;
 
     return S;
+}
+
+// In BLS12-381 a coordinate does not fit in a word. Points are encoded as the precompiles
+// of EIP-2537 take them: A and C are 4 words each and B is 8 words (x.c0, x.c1, y.c0, y.c1)
+function groth16ExportSolidityCallDataBls12381(proof, pub) {
+    return wordsToArray(g1Words(proof.pi_a)) + "," +
+        wordsToArray(g2Words(proof.pi_b)) + "," +
+        wordsToArray(g1Words(proof.pi_c)) + "," +
+        wordsToArray(publicSignalsWords(pub));
 }

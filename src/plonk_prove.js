@@ -502,9 +502,12 @@ export default async function plonk16Prove(zkeyFileName, witnessFileName, logger
         await fdZKey.readToBuffer(evaluations.QC.eval, 0, sDomain * 4, zkeySections[ZKEY_PL_QC_SECTION][0].p + sDomain);
 
         // Read Lagrange polynomials & evaluations from zkey file
-        evaluations.Lagrange = new Evaluations(new BigBuffer(sDomain * 4 * zkey.nPublic), curve, logger);
+        // L1 is always needed, also when the circuit has no public signals. Setup writes
+        // max(nPublic, 1) Lagrange polynomials for that reason.
+        const nLagrange = Math.max(zkey.nPublic, 1);
+        evaluations.Lagrange = new Evaluations(new BigBuffer(sDomain * 4 * nLagrange), curve, logger);
 
-        for (let i = 0; i < zkey.nPublic; i++) {
+        for (let i = 0; i < nLagrange; i++) {
             await fdZKey.readToBuffer(evaluations.Lagrange.eval, i * sDomain * 4, sDomain * 4, zkeySections[ZKEY_PL_LAGRANGE_SECTION][0].p + i * 5 * sDomain + sDomain);
         }
 

@@ -632,16 +632,18 @@ async function zkeyExportSolidityVerifier(params, options) {
 
     if (options.verbose) Logger.setLogLevel("DEBUG");
 
-    const templates = {};
+    // Templates are named verifier_<protocol>_<curve>.sol.ejs and are loaded with the
+    // key <protocol>_<curve>. The one that matches the zkey is selected when rendering.
+    let templatesDir = path.join(__dirname, "templates");
+    if (!(await fileExists(templatesDir))) {
+        templatesDir = path.join(__dirname, "..", "templates");
+    }
 
-    if (await fileExists(path.join(__dirname, "templates"))) {
-        templates.groth16 = await fs.promises.readFile(path.join(__dirname, "templates", "verifier_groth16.sol.ejs"), "utf8");
-        templates.plonk = await fs.promises.readFile(path.join(__dirname, "templates", "verifier_plonk.sol.ejs"), "utf8");
-        templates.fflonk = await fs.promises.readFile(path.join(__dirname, "templates", "verifier_fflonk.sol.ejs"), "utf8");
-    } else {
-        templates.groth16 = await fs.promises.readFile(path.join(__dirname, "..", "templates", "verifier_groth16.sol.ejs"), "utf8");
-        templates.plonk = await fs.promises.readFile(path.join(__dirname, "..", "templates", "verifier_plonk.sol.ejs"), "utf8");
-        templates.fflonk = await fs.promises.readFile(path.join(__dirname, "..", "templates", "verifier_fflonk.sol.ejs"), "utf8");
+    const templates = {};
+    for (const fileName of await fs.promises.readdir(templatesDir)) {
+        const m = fileName.match(/^verifier_([a-z0-9]+)_([a-z0-9]+)\.sol\.ejs$/);
+        if (!m) continue;
+        templates[`${m[1]}_${m[2]}`] = await fs.promises.readFile(path.join(templatesDir, fileName), "utf8");
     }
 
     const verifierCode = await zkey.exportSolidityVerifier(zkeyName, templates, logger);

@@ -9,6 +9,8 @@ import * as snarkjs from "snarkjs";
 
 import fs from "fs";
 
+import { proveWithAliasedPublicSignal } from "./utils/aliasing.js";
+
 describe("Smart contracts test suite", function () {
     this.timeout(1000000000);
 
@@ -16,9 +18,9 @@ describe("Smart contracts test suite", function () {
 
     // Load templates
     const templates = {};
-    templates.groth16 = fs.readFileSync(path.join("../templates", "verifier_groth16.sol.ejs"), "utf8");
-    templates.plonk = fs.readFileSync(path.join("../templates", "verifier_plonk.sol.ejs"), "utf8");
-    templates.fflonk = fs.readFileSync(path.join("../templates", "verifier_fflonk.sol.ejs"), "utf8");
+    templates.groth16_bn128 = fs.readFileSync(path.join("../templates", "verifier_groth16_bn128.sol.ejs"), "utf8");
+    templates.plonk_bn128 = fs.readFileSync(path.join("../templates", "verifier_plonk_bn128.sol.ejs"), "utf8");
+    templates.fflonk_bn128 = fs.readFileSync(path.join("../templates", "verifier_fflonk_bn128.sol.ejs"), "utf8");
 
     let verifierContract;
     let curve;
@@ -66,7 +68,7 @@ describe("Smart contracts test suite", function () {
         expect(await plonkVerify(
             path.join("../test", "plonk_circuit", "circuit.r1cs"),
             path.join("../test", "plonk_circuit", "witness.wtns"),
-            true
+            { aliased: true }
         )).to.be.equal(false);
     });
 
@@ -75,6 +77,22 @@ describe("Smart contracts test suite", function () {
             path.join("../test", "circuit2", "circuit.r1cs"),
             path.join("../test", "circuit2", "witness.wtns")
         )).to.be.equal(true);
+    });
+
+    it("Plonk smart contract 1 aliased input, with a proof made for the alias", async () => {
+        expect(await plonkVerify(
+            path.join("../test", "plonk_circuit", "circuit.r1cs"),
+            path.join("../test", "plonk_circuit", "witness.wtns"),
+            { aliasedInput: 0 }
+        )).to.be.equal(false);
+    });
+
+    it("Plonk smart contract 3 inputs, 1 aliased, with a proof made for the alias", async () => {
+        expect(await plonkVerify(
+            path.join("../test", "circuit2", "circuit.r1cs"),
+            path.join("../test", "circuit2", "witness.wtns"),
+            { aliasedInput: 2 }
+        )).to.be.equal(false);
     });
 
     it("Fflonk smart contract 1 input", async () => {
@@ -88,7 +106,7 @@ describe("Smart contracts test suite", function () {
         expect(await fflonkVerify(
             path.join("../test", "fflonk", "circuit.r1cs"),
             path.join("../test", "fflonk", "witness.wtns"),
-            true
+            { aliased: true }
         )).to.be.equal(false);
     });
 
@@ -97,6 +115,34 @@ describe("Smart contracts test suite", function () {
             path.join("../test", "circuit2", "circuit.r1cs"),
             path.join("../test", "circuit2", "witness.wtns")
         )).to.be.equal(true);
+    });
+
+    it("Fflonk smart contract without inputs", async () => {
+        // The contract takes one public input, that is not used and must be zero
+        const r1csFilename = path.join("../test", "circuit_nopublic", "circuit.r1cs");
+        const wtns = { type: "mem" };
+        await snarkjs.wtns.calculate({ a: 5, b: 3 }, path.join("../test", "circuit_nopublic", "circuit.wasm"), wtns);
+
+        expect(await fflonkVerify(r1csFilename, wtns, { publicInputs: [0] })).to.be.equal(true);
+        expect(await fflonkVerify(r1csFilename, wtns, { publicInputs: [1] })).to.be.equal(false);
+        // The order of the scalar field: the same element of the field as zero
+        expect(await fflonkVerify(r1csFilename, wtns, { publicInputs: [curve.r] })).to.be.equal(false);
+    });
+
+    it("Fflonk smart contract 1 aliased input, with a proof made for the alias", async () => {
+        expect(await fflonkVerify(
+            path.join("../test", "fflonk", "circuit.r1cs"),
+            path.join("../test", "fflonk", "witness.wtns"),
+            { aliasedInput: 0 }
+        )).to.be.equal(false);
+    });
+
+    it("Fflonk smart contract 3 inputs, 1 aliased, with a proof made for the alias", async () => {
+        expect(await fflonkVerify(
+            path.join("../test", "circuit2", "circuit.r1cs"),
+            path.join("../test", "circuit2", "witness.wtns"),
+            { aliasedInput: 2 }
+        )).to.be.equal(false);
     });
 
     async function groth16Verify(r1csFilename, wtnsFilename) {
@@ -154,13 +200,18 @@ describe("Smart contracts test suite", function () {
         return await verifierContract.verifyProof(proofA, proofB, proofC, pi_with_alias);
     }
 
-    async function plonkVerify(r1csFilename, wtnsFilename, aliased = false) {
+    // With options.aliased, the first public input is replaced by an alias of it (see verifyAliased).
+    // With options.aliasedInput, the proof is built by a prover that is not honest and that
+    // public input is its value plus the order of the scalar field. It must not be accepted.
+    async function plonkVerify(r1csFilename, wtnsFilename, options = {}) {
         const solidityVerifierFilename = path.join("contracts", "plonk.sol");
 
         const zkeyFilename = { type: "mem" };
 
         await snarkjs.plonk.setup(r1csFilename, ptauFilename, zkeyFilename);
-        const { proof: proofJson, publicSignals: publicInputs } = await snarkjs.plonk.prove(zkeyFilename, wtnsFilename);
+        const { proof: proofJson, publicSignals: publicInputs } = (options.aliasedInput === undefined)
+            ? await snarkjs.plonk.prove(zkeyFilename, wtnsFilename)
+            : await proveWithAliasedPublicSignal("plonk", zkeyFilename, wtnsFilename, options.aliasedInput);
 
         // Generate plonk verifier solidity file from plonk template + zkey
         const verifierCode = await snarkjs.zKey.exportSolidityVerifier(zkeyFilename, templates);
@@ -203,18 +254,20 @@ describe("Smart contracts test suite", function () {
                 ethers.utils.hexZeroPad(ethers.BigNumber.from(proofJson.eval_zw).toHexString(), 32),
             ];
 
-        if (aliased) return await verifyAliased(proof, publicInputs);
+        if (options.aliased) return await verifyAliased(proof, publicInputs);
 
         return await verifierContract.verifyProof(proof, publicInputs);
     };
 
-    async function fflonkVerify(r1csFilename, wtnsFilename, aliased = false) {
+    async function fflonkVerify(r1csFilename, wtnsFilename, options = {}) {
         const solidityVerifierFilename = path.join("contracts", "fflonk.sol");
 
         const zkeyFilename = { type: "mem" };
 
         await snarkjs.fflonk.setup(r1csFilename, ptauFilename, zkeyFilename);
-        const { proof: proofJson, publicSignals: publicInputs } = await snarkjs.fflonk.prove(zkeyFilename, wtnsFilename);
+        const { proof: proofJson, publicSignals: publicInputs } = (options.aliasedInput === undefined)
+            ? await snarkjs.fflonk.prove(zkeyFilename, wtnsFilename)
+            : await proveWithAliasedPublicSignal("fflonk", zkeyFilename, wtnsFilename, options.aliasedInput);
 
         // Generate fflonk verifier solidity file from fflonk template + zkey
         const verifierCode = await snarkjs.zKey.exportSolidityVerifier(zkeyFilename, templates);
@@ -258,9 +311,9 @@ describe("Smart contracts test suite", function () {
                 ethers.utils.hexZeroPad(ethers.BigNumber.from(evaluations.inv).toHexString(), 32),
             ];
 
-        if (aliased) return await verifyAliased(proof, publicInputs);
+        if (options.aliased) return await verifyAliased(proof, publicInputs);
 
-        return await verifierContract.verifyProof(proof, publicInputs);
+        return await verifierContract.verifyProof(proof, options.publicInputs || publicInputs);
     };
 
     // Verifies the proof replacing the first public input by an alias of it (the same value modulo r).

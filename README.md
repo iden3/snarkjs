@@ -511,6 +511,15 @@ We use this command to verify the proof, passing in the `verification_key` we ex
 
 If all is well, you should see that `OK` has been outputted to your console. This signifies the proof is valid.
 
+The verifiers only accept one representation of a proof and of its public signals, so that there are not different numbers that verify as the same proof. The verification fails if:
+
+- A public signal or an evaluation of the proof is not in the range `[0, r)`, where `r` is the order of the scalar field.
+- A coordinate of a point of the proof is not in the range `[0, q)`, where `q` is the size of the base field, or the point is not in affine coordinates (`[x, y, 1]`).
+- A point of the proof is not in the curve, or is not in the subgroup of order `r`.
+- The number of public signals is not the one of the circuit.
+
+The Solidity verifiers enforce these rules too.
+
 
 ### 25. Turn the verifier into a smart contract
 ```sh
@@ -519,12 +528,34 @@ snarkjs zkey export solidityverifier circuit_final.zkey verifier.sol
 
 Finally, we export the verifier as a Solidity smart contract so that we can publish it on-chain -- using [remix](https://remix.ethereum.org/) for example. For details on how to do this, refer to section 4 of [this tutorial](https://blog.iden3.io/first-zk-proof.html).
 
+The verifier is generated from a template that depends on the protocol (`groth16`, `plonk` or `fflonk`) and on the curve of the zkey (`bn128` or `bls12381`). The right one is selected automatically. The templates are in the [templates](templates) directory and are named `verifier_<protocol>_<curve>.sol.ejs`.
+
+#### Verifiers for the BLS12-381 curve
+
+The verifiers for `bls12381` use the precompiled contracts of [EIP-2537](https://eips.ethereum.org/EIPS/eip-2537), so they only work in chains that have them (Ethereum since the Pectra upgrade). In a chain without those precompiled contracts the verifier rejects every proof.
+
+A coordinate of a BLS12-381 point does not fit in a 32 bytes word. Points are passed to the verifier in the encoding of EIP-2537: every coordinate is 64 bytes big endian (two words), so a G1 point is 4 words and a G2 point is 8 words (`x.c0`, `x.c1`, `y.c0`, `y.c1`). This is what `verifyProof` takes for each protocol:
+
+| Protocol | Proof | Public signals |
+|----------|-------|----------------|
+| groth16  | `uint256[4] _pA, uint256[8] _pB, uint256[4] _pC` | `uint256[n] _pubSignals` |
+| plonk    | `uint256[42] _proof` (9 points and 6 evaluations) | `uint256[n] _pubSignals` |
+| fflonk   | `bytes32[32] proof` (4 points and 16 evaluations) | `uint256[n] pubSignals` |
+
+`n` is the number of public signals of the circuit. If the circuit has no public signals, the array has one element that must be zero.
+
+The points of the proof are validated by the precompiled contracts. When a point is not valid, the precompiled contract consumes all the gas that it receives, so a contract that calls the verifier with untrusted proofs should limit the gas of the call. That limit must be high enough: if a precompiled contract runs out of gas the verifier returns `false`, without reverting, also for a valid proof.
+
+The size of the contracts grows with the number of public signals. If a verifier is over the contract size limit (24576 bytes), compile it with a low number of optimizer runs.
+
 ### 26. Simulate a verification call
 ```sh
 snarkjs zkey export soliditycalldata public.json proof.json
 ```
 
 We use `soliditycalldata` to simulate a verification call and cut-and-paste the result directly into the verifyProof field in the deployed smart contract in the remix environment.
+
+The parameters are generated in the format that the verifier of the curve of the proof takes.
 
 And voila! That's all there is to it :)
 

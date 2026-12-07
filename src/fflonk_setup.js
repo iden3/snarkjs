@@ -139,7 +139,7 @@ export default async function fflonkSetup(r1csFilename, ptauFilename, zkeyFilena
     // Compute omega 3 (w3) and omega 4 (w4) to be used in the prover and the verifier
     // w3^3 = 1 and  w4^4 = 1
     if (logger) logger.info("> computing w3");
-    const w3 = computeW3();
+    const w3 = computeW3(curve.Fr);
     if (logger) logger.info("> computing w4");
     const w4 = computeW4();
     if (logger) logger.info("> computing w8");
@@ -538,16 +538,6 @@ export default async function fflonkSetup(r1csFilename, ptauFilename, zkeyFilena
         }
     }
 
-    function computeW3() {
-        let generator = Fr.e(31624);
-
-        // Exponent is order(r - 1) / 3
-        let orderRsub1 = 3648040478639879203707734290876212514758060733402672390616367364429301415936n;
-        let exponent = Scalar.div(orderRsub1, Scalar.e(3));
-
-        return Fr.exp(generator, exponent);
-    }
-
     function computeW4() {
         return Fr.w[2];
     }
@@ -555,13 +545,44 @@ export default async function fflonkSetup(r1csFilename, ptauFilename, zkeyFilena
     function computeW8() {
         return Fr.w[3];
     }
+}
 
-    function getOmegaCubicRoot(power, Fr) {
-        // Hardcorded 3th-root of Fr.w[28]
-        const firstRoot = Fr.e(467799165886069610036046866799264026481344299079011762026774533774345988080n);
-
-        return Fr.exp(firstRoot, 2 ** (28 - power));
+// Returns a primitive cube root of unity of the scalar field (w3^3 = 1 and w3 != 1).
+// The scalar field has two of them, each one the square of the other. The numerically
+// larger one is returned so that the result does not depend on how it was found.
+// For bn128 it is the value that snarkjs has always used.
+export function computeW3(Fr) {
+    const orderSub1 = Scalar.sub(Fr.p, Scalar.one);
+    if (!Scalar.isZero(Scalar.mod(orderSub1, Scalar.e(3)))) {
+        throw new Error("The scalar field of the curve does not have cube roots of unity");
     }
+    const exponent = Scalar.div(orderSub1, Scalar.e(3));
+
+    // g^((r - 1) / 3) is a cube root of unity for any g, and it is primitive unless it is one
+    let root;
+    let generator = Scalar.e(2);
+    do {
+        root = Fr.exp(Fr.e(generator), exponent);
+        generator = Scalar.add(generator, Scalar.one);
+    } while (Fr.eq(root, Fr.one));
+
+    const root2 = Fr.square(root);
+
+    return Scalar.gt(Fr.toObject(root), Fr.toObject(root2)) ? root : root2;
+}
+
+// Returns a cube root of Fr.w[power], the generator of the subgroup of order 2^power.
+// As 3 and 2^power are coprime, the root that belongs to that same subgroup is
+// Fr.w[power]^e with e = 3^-1 mod 2^power.
+export function getOmegaCubicRoot(power, Fr) {
+    const order = Scalar.shl(Scalar.one, power);
+
+    // e = (1 + k * 2^power) / 3 for the k in {1, 2} that makes the division exact
+    let e = Scalar.add(Scalar.one, order);
+    if (!Scalar.isZero(Scalar.mod(e, Scalar.e(3)))) e = Scalar.add(e, order);
+    e = Scalar.div(e, Scalar.e(3));
+
+    return Fr.exp(Fr.w[power], e);
 }
 
 

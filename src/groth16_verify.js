@@ -23,6 +23,7 @@ import * as curves from "./curves.js";
 import { isBigIntArray } from "./misc.js";
 import {  utils }   from "ffjavascript";
 const {unstringifyBigInts} = utils;
+import { isValidPoint } from "./proof_validation.js";
 
 export default async function groth16Verify(_vk_verifier, _publicSignals, _proof, logger) {
 /*
@@ -57,14 +58,15 @@ export default async function groth16Verify(_vk_verifier, _publicSignals, _proof
     let cpub = await curve.G1.multiExpAffine(IC, w);
     cpub = curve.G1.add(cpub, IC0);
 
-    const pi_a = curve.G1.fromObject(proof.pi_a);
-    const pi_b = curve.G2.fromObject(proof.pi_b);
-    const pi_c = curve.G1.fromObject(proof.pi_c);
-
-    if (!isWellConstructed(curve, {pi_a, pi_b, pi_c})) {
+    // The proof is checked as it is received, before its points are converted
+    if (!isWellConstructed(curve, proof)) {
         if(logger) logger.error("Proof commitments are not valid.");
         return false;
     }
+
+    const pi_a = curve.G1.fromObject(proof.pi_a);
+    const pi_b = curve.G2.fromObject(proof.pi_b);
+    const pi_c = curve.G1.fromObject(proof.pi_c);
 
     const vk_gamma_2 = curve.G2.fromObject(vk_verifier.vk_gamma_2);
     const vk_delta_2 = curve.G2.fromObject(vk_verifier.vk_delta_2);
@@ -88,13 +90,14 @@ export default async function groth16Verify(_vk_verifier, _publicSignals, _proof
     return true;
 }
 
+// The points of the proof must be reduced, in the curve and in the subgroup of order r
 function isWellConstructed(curve, proof) {
     const G1 = curve.G1;
     const G2 = curve.G2;
 
-    return G1.isValid(proof.pi_a)
-        && G2.isValid(proof.pi_b)
-        && G1.isValid(proof.pi_c);
+    return isValidPoint(curve, G1, proof.pi_a)
+        && isValidPoint(curve, G2, proof.pi_b)
+        && isValidPoint(curve, G1, proof.pi_c);
 }
 
 function checkValueBelongToField(curve, value) {

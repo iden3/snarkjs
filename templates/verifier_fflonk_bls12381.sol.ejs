@@ -17,11 +17,62 @@
     You should have received a copy of the GNU General Public License
     along with snarkJS. If not, see <https://www.gnu.org/licenses/>.
 */
+<%
+    // A base field element as 64 bytes big endian, as the precompiled contracts take it
+    const _fp = (v) => BigInt(v).toString(16).padStart(128, "0");
+    // A base field element as 48 bytes big endian, as it is hashed in the transcript
+    const _fp48 = (v) => BigInt(v).toString(16).padStart(96, "0");
+    const _words = (s) => s.match(/.{64}/g).map((v) => "0x" + v);
+
+    // Points come as [x, y, z] where z is zero only for the point at infinity
+    const _isZero = (P) => [].concat(P[2]).every((c) => BigInt(c) == 0n);
+
+    // Words of a G1 point (x, y)
+    const _g1 = (P) => _words(_isZero(P) ? "0".repeat(256) : _fp(P[0]) + _fp(P[1]));
+    // Words of a G1 point in the transcript
+    const _g1t = (P) => _words(_isZero(P) ? "0".repeat(192) : _fp48(P[0]) + _fp48(P[1]));
+    // Words of a G2 point (x.c0, x.c1, y.c0, y.c1)
+    const _g2 = (P) => _words(_isZero(P) ? "0".repeat(512) : _fp(P[0][0]) + _fp(P[0][1]) + _fp(P[1][0]) + _fp(P[1][1]));
+
+    const _C0 = _g1(C0);
+    const _C0t = _g1t(C0);
+    const _X2 = _g2(X_2);
+
+    // Lines that store the words of a constant point in memory
+    const _mstore = (pointer, offset, name, nWords, indent) => {
+        const lines = [];
+        for (let j = 0; j < nWords; j++) {
+            const position = offset + 32 * j;
+            lines.push(`${indent}mstore(${position == 0 ? pointer : `add(${pointer}, ${position})`}, ${name}${j})`);
+        }
+        return lines.join("\n");
+    };
+
+    const _nLagrange = Math.max(nPublic, 1);
+
+    // Pairs (point, scalar) of the multi scalar multiplication, in the order they are stored
+    const _msmPairs = ["C1", "C2", "G1", "W1", "W2"];
+
+    // Memory layout
+    const _pPairing = 224 + 32 * (44 + _nLagrange);
+    const _pMsm = _pPairing + 768;
+    const pLastMem = _pMsm + 160 * _msmPairs.length;
+-%>
 
 pragma solidity >=0.7.0 <0.9.0;
 
+/*
+    Verifier for the BLS12-381 curve.
+
+    It uses the precompiled contracts of EIP-2537, so it only works in chains that have them.
+
+    Points are encoded as those contracts take them. An element of the base field is 64
+    bytes big endian (two words, the first one with its 16 top bytes set to zero), a G1
+    point is its two coordinates (4 words) and a G2 point is x.c0, x.c1, y.c0, y.c1 (8 words).
+    The point at infinity is all zeros.
+*/
 contract FflonkVerifier {
-    uint32 constant n     = <%= 2**power %>; // Domain size
+    uint256 constant n    = <%= 2**power %>; // Domain size
 
     // Verification Key data
     uint256 constant k1   = <%= k1 %>;   // Plonk k1 multiplicative factor to force distinct cosets of H
@@ -48,52 +99,68 @@ contract FflonkVerifier {
     uint256 constant w8_7 = <%= w8_7 %>;
 
     // Verifier preprocessed input C_0(x)·[1]_1
-    uint256 constant C0x  = <%= C0[0] %>;
-    uint256 constant C0y  = <%= C0[1] %>;
+<% for (let j = 0; j < 4; j++) { -%>
+    uint256 constant C0_<%= j %> = <%= _C0[j] %>;
+<% } -%>
+    // The same point as it is hashed to compute the challenges:
+    // 96 bytes, the two coordinates as 48 bytes big endian numbers
+<% for (let j = 0; j < 3; j++) { -%>
+    uint256 constant C0_t<%= j %> = <%= _C0t[j] %>;
+<% } -%>
 
     // Verifier preprocessed input x·[1]_2
-    uint256 constant X2x1 = <%= X_2[0][0] %>;
-    uint256 constant X2x2 = <%= X_2[0][1] %>;
-    uint256 constant X2y1 = <%= X_2[1][0] %>;
-    uint256 constant X2y2 = <%= X_2[1][1] %>;
+<% for (let j = 0; j < 8; j++) { -%>
+    uint256 constant X2_<%= j %> = <%= _X2[j] %>;
+<% } -%>
 
     // Scalar field size
-    uint256 constant q    = 21888242871839275222246405745257275088548364400416034343698204186575808495617;
-    // Base field size
-    uint256 constant qf   = 21888242871839275222246405745257275088696311157297823662689037894645226208583;
+    uint256 constant q    = 52435875175126190479447740508185965837690552500527637822603658699938581184513;
+
+    // Precompiled contracts (EIP-2537)
+    uint256 constant BLS12_G1ADD = 0x0b;
+    uint256 constant BLS12_G1MSM = 0x0c;
+    uint256 constant BLS12_PAIRING_CHECK = 0x0f;
+
     // [1]_1
-    uint256 constant G1x  = 1;
-    uint256 constant G1y  = 2;
-    // [1]_2
-    uint256 constant G2x1 = 10857046999023057135944570762232829481370756359578518086990519993285655852781;
-    uint256 constant G2x2 = 11559732032986387107991004021392285783925812861821192530917403151452391805634;
-    uint256 constant G2y1 = 8495653923123431417604973247489272438418190587263600148770280649306958101930;
-    uint256 constant G2y2 = 4082367875863433681332203403145435568316851327593401208105741076214120093531;
+    uint256 constant G1_0 = 0x0000000000000000000000000000000017f1d3a73197d7942695638c4fa9ac0f;
+    uint256 constant G1_1 = 0xc3688c4f9774b905a14e3a3f171bac586c55e83ff97a1aeffb3af00adb22c6bb;
+    uint256 constant G1_2 = 0x0000000000000000000000000000000008b3f481e3aaa0f1a09e30ed741d8ae4;
+    uint256 constant G1_3 = 0xfcf5e095d5d00af600db18cb2c04b3edd03cc744a2888ae40caa232946c5e7e1;
+    // -[1]_2
+    // It is stored negated, so that no point has to be negated to check the pairing
+    uint256 constant negG2_0 = 0x00000000000000000000000000000000024aa2b2f08f0a91260805272dc51051;
+    uint256 constant negG2_1 = 0xc6e47ad4fa403b02b4510b647ae3d1770bac0326a805bbefd48056c8c121bdb8;
+    uint256 constant negG2_2 = 0x0000000000000000000000000000000013e02b6052719f607dacd3a088274f65;
+    uint256 constant negG2_3 = 0x596bd0d09920b61ab5da61bbdc7f5049334cf11213945d57e5ac7d055d042b7e;
+    uint256 constant negG2_4 = 0x000000000000000000000000000000000d1b3cc2c7027888be51d9ef691d77bc;
+    uint256 constant negG2_5 = 0xb679afda66c73f17f9ee3837a55024f78c71363275a75d75d86bab79f74782aa;
+    uint256 constant negG2_6 = 0x0000000000000000000000000000000013fa4d4a0ad8b1ce186ed5061789213d;
+    uint256 constant negG2_7 = 0x993923066dddaf1040bc3ff59f825c78df74f2d75467e25e0f55f8a00fa030ed;
 
     // Proof calldata
     // Byte offset of every parameter of the calldata
     // Polynomial commitments
     uint16 constant pC1       = 4 + 0;     // [C1]_1
-    uint16 constant pC2       = 4 + 32*2;  // [C2]_1
-    uint16 constant pW1       = 4 + 32*4;  // [W]_1
-    uint16 constant pW2       = 4 + 32*6;  // [W']_1
+    uint16 constant pC2       = 4 + 32*4;  // [C2]_1
+    uint16 constant pW1       = 4 + 32*8;  // [W]_1
+    uint16 constant pW2       = 4 + 32*12; // [W']_1
     // Opening evaluations
-    uint16 constant pEval_ql  = 4 + 32*8;  // q_L(xi)
-    uint16 constant pEval_qr  = 4 + 32*9;  // q_R(xi)
-    uint16 constant pEval_qm  = 4 + 32*10; // q_M(xi)
-    uint16 constant pEval_qo  = 4 + 32*11; // q_O(xi)
-    uint16 constant pEval_qc  = 4 + 32*12; // q_C(xi)
-    uint16 constant pEval_s1  = 4 + 32*13; // S_{sigma_1}(xi)
-    uint16 constant pEval_s2  = 4 + 32*14; // S_{sigma_2}(xi)
-    uint16 constant pEval_s3  = 4 + 32*15; // S_{sigma_3}(xi)
-    uint16 constant pEval_a   = 4 + 32*16; // a(xi)
-    uint16 constant pEval_b   = 4 + 32*17; // b(xi)
-    uint16 constant pEval_c   = 4 + 32*18; // c(xi)
-    uint16 constant pEval_z   = 4 + 32*19; // z(xi)
-    uint16 constant pEval_zw  = 4 + 32*20; // z_omega(xi)
-    uint16 constant pEval_t1w = 4 + 32*21; // T_1(xi omega)
-    uint16 constant pEval_t2w = 4 + 32*22; // T_2(xi omega)
-    uint16 constant pEval_inv = 4 + 32*23; // inv(batch) sent by the prover to avoid any inverse calculation to save gas,
+    uint16 constant pEval_ql  = 4 + 32*16;  // q_L(xi)
+    uint16 constant pEval_qr  = 4 + 32*17;  // q_R(xi)
+    uint16 constant pEval_qm  = 4 + 32*18; // q_M(xi)
+    uint16 constant pEval_qo  = 4 + 32*19; // q_O(xi)
+    uint16 constant pEval_qc  = 4 + 32*20; // q_C(xi)
+    uint16 constant pEval_s1  = 4 + 32*21; // S_{sigma_1}(xi)
+    uint16 constant pEval_s2  = 4 + 32*22; // S_{sigma_2}(xi)
+    uint16 constant pEval_s3  = 4 + 32*23; // S_{sigma_3}(xi)
+    uint16 constant pEval_a   = 4 + 32*24; // a(xi)
+    uint16 constant pEval_b   = 4 + 32*25; // b(xi)
+    uint16 constant pEval_c   = 4 + 32*26; // c(xi)
+    uint16 constant pEval_z   = 4 + 32*27; // z(xi)
+    uint16 constant pEval_zw  = 4 + 32*28; // z_omega(xi)
+    uint16 constant pEval_t1w = 4 + 32*29; // T_1(xi omega)
+    uint16 constant pEval_t2w = 4 + 32*30; // T_2(xi omega)
+    uint16 constant pEval_inv = 4 + 32*31; // inv(batch) sent by the prover to avoid any inverse calculation to save gas,
                                            // we check the correctness of the inv(batch) by computing batch
                                            // and checking inv(batch) * batch == 1
 
@@ -139,23 +206,28 @@ contract FflonkVerifier {
     uint16 constant pR1     = <%= 224 + 32 * 20 %>; // r1(y)
     uint16 constant pR2     = <%= 224 + 32 * 21 %>; // r2(y)
 
-    uint16 constant pF      = <%= 224 + 32 * 22 %>;  // [F]_1, 64 bytes
-    uint16 constant pE      = <%= 224 + 32 * 22 + 64 %>;  // [E]_1, 64 bytes
-    uint16 constant pJ      = <%= 224 + 32 * 22 + 64 * 2 %>; // [J]_1, 64 bytes
-
-    uint16 constant pZh     = <%= 224 + 32 * 22 + 64 * 4 %>; // Z_H(xi)
+    uint16 constant pZh     = <%= 224 + 32 * 22 %>; // Z_H(xi)
     // From this point we write all the variables that must be computed using the Montgomery batch inversion
-    uint16 constant pZhInv  = <%= 224 + 32 * 23 + 64 * 4 %>; // 1/Z_H(xi)
-    uint16 constant pDenH1  = <%= 224 + 32 * 24 + 64 * 4 %>; // 1/( (y-h_1w_4) (y-h_1w_4^2) (y-h_1w_4^3) (y-h_1w_4^4) )
-    uint16 constant pDenH2  = <%= 224 + 32 * 25 + 64 * 4 %>; // 1/( (y-h_2w_3) (y-h_2w_3^2) (y-h_2w_3^3) (y-h_3w_3) (y-h_3w_3^2) (y-h_3w_3^3) )
-    uint16 constant pLiS0Inv = <%= 224 + 32 * 26 + 64 * 4 %>; // Reserve 8 * 32 bytes to compute r_0(X)
-    uint16 constant pLiS1Inv = <%= 224 + 32 * 34 + 64 * 4 %>; // Reserve 4 * 32 bytes to compute r_1(X)
-    uint16 constant pLiS2Inv = <%= 224 + 32 * 38 + 64 * 4 %>; // Reserve 6 * 32 bytes to compute r_2(X)
+    uint16 constant pZhInv  = <%= 224 + 32 * 23 %>; // 1/Z_H(xi)
+    uint16 constant pDenH1  = <%= 224 + 32 * 24 %>; // 1/( (y-h_1w_4) (y-h_1w_4^2) (y-h_1w_4^3) (y-h_1w_4^4) )
+    uint16 constant pDenH2  = <%= 224 + 32 * 25 %>; // 1/( (y-h_2w_3) (y-h_2w_3^2) (y-h_2w_3^3) (y-h_3w_3) (y-h_3w_3^2) (y-h_3w_3^3) )
+    uint16 constant pLiS0Inv = <%= 224 + 32 * 26 %>; // Reserve 8 * 32 bytes to compute r_0(X)
+    uint16 constant pLiS1Inv = <%= 224 + 32 * 34 %>; // Reserve 4 * 32 bytes to compute r_1(X)
+    uint16 constant pLiS2Inv = <%= 224 + 32 * 38 %>; // Reserve 6 * 32 bytes to compute r_2(X)
     // Lagrange evaluations
-    <% for (let i = 1; i <= Math.max(nPublic, 1); i++) { %>
-    uint16 constant pEval_l<%=i%> = <%= 224 + 32 * (43 + i) + 64 * 4 %>;
-    <% } %>
-    <% let pLastMem = 224 + 32 * (44 + Math.max(nPublic,1)) + 64 * 4 %>
+<% for (let i = 1; i <= _nLagrange; i++) { -%>
+    uint16 constant pEval_l<%=i%> = <%= 224 + 32 * (43 + i) %>;
+<% } -%>
+
+    // Input of the pairing check: 2 pairs (G1, G2), 384 bytes each
+    uint16 constant pPairing = <%= _pPairing %>;
+
+    // Input of the multi scalar multiplication: <%= _msmPairs.length %> pairs (G1, scalar), 160 bytes each
+    uint16 constant pMsm = <%= _pMsm %>;
+<% for (let i = 0; i < _msmPairs.length; i++) { -%>
+    uint16 constant pMsm<%= _msmPairs[i] %> = <%= _pMsm + 160 * i %>;
+<% } -%>
+
     uint16 constant lastMem = <%= pLastMem %>;
      
 <% const inversionArray = ["pZhInv", "pDenH1", "pDenH2", "pLiS0Inv", "add(pLiS0Inv, 32)", "add(pLiS0Inv, 64)", "add(pLiS0Inv, 96)",
@@ -166,7 +238,7 @@ contract FflonkVerifier {
 <%      inversionArray.push(`pEval_l${i}`); -%>
 <% } -%>
 
-    function verifyProof(bytes32[24] calldata proof, uint256[<%- Math.max(nPublic, 1) %>] calldata pubSignals) public view returns (bool) {
+    function verifyProof(bytes32[32] calldata proof, uint256[<%- Math.max(nPublic, 1) %>] calldata pubSignals) public view returns (bool) {
         assembly {
             // Computes the inverse of an array of values
             // See https://vitalik.ca/general/2018/07/21/starks_part_3.html in section where explain fields operations
@@ -211,37 +283,32 @@ contract FflonkVerifier {
                 }
             }
 
-            function checkPointBelongsToBN128Curve(p) {
-                let x := calldataload(p)
-                let y := calldataload(add(p, 32))
+            // Calls a precompiled contract that must return outLen bytes.
+            // The length of the returned data is checked because, in a chain without these
+            // precompiled contracts, the call succeeds and returns nothing.
+            function callPrecompile(addr, pIn, inLen, pOut, outLen) {
+                let success := staticcall(sub(gas(), 2000), addr, pIn, inLen, pOut, outLen)
 
-                // Check that the point is on the curve
-                // y^2 = x^3 + 3
-                let x3_3 := addmod(mulmod(x, mulmod(x, x, qf), qf), 3, qf)
-                let y2 := mulmod(y, y, qf)
-
-                if iszero(eq(x3_3, y2)) {
+                if iszero(and(success, eq(returndatasize(), outLen))) {
                     mstore(0, 0)
                     return(0, 0x20)
                 }
-            }  
-            
-            function checkProofData() {
-                // Check proof commitments belong to the bn128 curve
-                checkPointBelongsToBN128Curve(pC1)
-                checkPointBelongsToBN128Curve(pC2)
-                checkPointBelongsToBN128Curve(pW1)
-                checkPointBelongsToBN128Curve(pW2)
+            }
 
-                // Check proof commitments coordinates are in the field
-                checkField(calldataload(pC1))
-                checkField(calldataload(add(pC1, 32)))
-                checkField(calldataload(pC2))
-                checkField(calldataload(add(pC2, 32)))
-                checkField(calldataload(pW1))
-                checkField(calldataload(add(pW1, 32)))
-                checkField(calldataload(pW2))
-                checkField(calldataload(add(pW2, 32)))
+            // Copies a commitment of the proof as it is hashed to compute the challenges:
+            // 96 bytes, the two coordinates as 48 bytes big endian numbers.
+            // The 16 top bytes of each coordinate are not hashed. They must be zero, and the
+            // precompiled contracts check it when the point is used.
+            function transcriptCalldataPoint(pR, pP) {
+                calldatacopy(pR, add(pP, 16), 48)
+                calldatacopy(add(pR, 48), add(pP, 80), 48)
+            }
+
+            function checkProofData(pPublic) {
+                // The commitments of the proof are validated by the precompiled contracts.
+                // All of them are an input of the multi scalar multiplication, that fails if a
+                // coordinate is not in the base field or if a point is not in the curve or
+                // not in the subgroup.
 
                 // Check proof evaluations are in the field
                 checkField(calldataload(pEval_ql))
@@ -260,30 +327,39 @@ contract FflonkVerifier {
                 checkField(calldataload(pEval_t1w))
                 checkField(calldataload(pEval_t2w))
                 checkField(calldataload(pEval_inv))
+
+<% if (nPublic > 0) { -%>
+                // Check public signals are in the field
+<% for (let i = 0; i < nPublic; i++) { -%>
+                checkField(calldataload(add(pPublic, <%= i*32 %>)))
+<% } -%>
+<% } else { -%>
+                // The circuit has no public signals: the only element of the array must be zero
+                if calldataload(pPublic) {
+                    mstore(0, 0)
+                    return(0, 0x20)
+                }
+<% } -%>
             }
 
             function computeChallenges(pMem, pPublic) {
                 // Compute challenge.beta & challenge.gamma
-                mstore(add(pMem, <%= pLastMem %> ), C0x)
-                mstore(add(pMem, <%= pLastMem + 32 %> ), C0y)
+                mstore(add(pMem, lastMem), C0_t0)
+                mstore(add(pMem, <%= pLastMem + 32 %>), C0_t1)
+                mstore(add(pMem, <%= pLastMem + 64 %>), C0_t2)
 
-                mstore(add(pMem, <%= pLastMem + 64 %>), calldataload(pPublic))
-                <%for (let i=1; i<nPublic;i++) { %>
-                mstore(add(pMem, <%= pLastMem + 64 + i * 32 %> ), calldataload(add(pPublic, <%= i * 32 %>)))
-                <%}%>
-                
+<% if (nPublic > 0) { -%>
+                calldatacopy(add(pMem, <%= pLastMem + 96 %>), pPublic, <%= 32 * nPublic %>)
+<% } -%>
+                transcriptCalldataPoint(add(pMem, <%= pLastMem + nPublic * 32 + 96 %>), pC1)
 
-                mstore(add(pMem, <%= pLastMem + nPublic * 32 + 64 %> ),  calldataload(pC1))
-                mstore(add(pMem, <%= pLastMem + nPublic * 32 + 96 %> ),  calldataload(add(pC1, 32)))
-
-                mstore(add(pMem, pBeta),  mod(keccak256(add(pMem, lastMem), <%= nPublic * 32 + 128 %>), q))
+                mstore(add(pMem, pBeta),  mod(keccak256(add(pMem, lastMem), <%= nPublic * 32 + 192 %>), q))
                 mstore(add(pMem, pGamma), mod(keccak256(add(pMem, pBeta), 32), q))
 
                 // Get xiSeed & xiSeed2
                 mstore(add(pMem, lastMem), mload(add(pMem, pGamma)))
-                mstore(add(pMem, <%= pLastMem + 32 %>), calldataload(pC2))
-                mstore(add(pMem, <%= pLastMem + 64 %>), calldataload(add(pC2, 32)))
-                let xiSeed := mod(keccak256(add(pMem, lastMem), 96), q)
+                transcriptCalldataPoint(add(pMem, <%= pLastMem + 32 %>), pC2)
+                let xiSeed := mod(keccak256(add(pMem, lastMem), 128), q)
 
                 mstore(add(pMem, pXiSeed), xiSeed)
                 mstore(add(pMem, pXiSeed2), mulmod(xiSeed, xiSeed, q))
@@ -334,9 +410,8 @@ contract FflonkVerifier {
 
                 // Compute challenge.y
                 mstore(add(pMem, lastMem), mload(add(pMem, pAlpha)))
-                mstore(add(pMem, <%= pLastMem + 32 %> ),  calldataload(pW1))
-                mstore(add(pMem, <%= pLastMem + 64 %> ),  calldataload(add(pW1, 32)))
-                mstore(add(pMem, pY), mod(keccak256(add(pMem, lastMem), 96), q))
+                transcriptCalldataPoint(add(pMem, <%= pLastMem + 32 %>), pW1)
+                mstore(add(pMem, pY), mod(keccak256(add(pMem, lastMem), 128), q))
             }
 
             function computeLiS0(pMem) {
@@ -527,10 +602,9 @@ contract FflonkVerifier {
             // Compute public input polynomial evaluation PI(xi)
             function computePi(pMem, pPub) {
                 let pi := 0
-                pi := mod(add(sub(pi, mulmod(mload(add(pMem, pEval_l1)), calldataload(pPub), q)), q), q)
-                <% for (let i=1; i<nPublic; i++) { %>
+<% for (let i = 0; i < nPublic; i++) { -%>
                 pi := mod(add(sub(pi, mulmod(mload(add(pMem, pEval_l<%= i + 1 %>)), calldataload(add(pPub, <%= 32 * i %>)), q)), q), q)
-                <% } %>
+<% } -%>
                 mstore(add(pMem, pPi), pi)
             }
 
@@ -681,7 +755,7 @@ contract FflonkVerifier {
                 t2 := mulmod(t2, mload(add(pMem, pZhInv)), q)
 
                 // Compute T1(xi)
-                t1 := sub(calldataload(pEval_z), 1)
+                t1 := addmod(calldataload(pEval_z), sub(q, 1), q)
                 t1 := mulmod(t1, mload(add(pMem, pEval_l1)) ,q)
                 t1 := mulmod(t1, mload(add(pMem, pZhInv)) ,q)
 
@@ -724,74 +798,10 @@ contract FflonkVerifier {
                 mstore(add(pMem, pR2), gamma)
             }
 
-            // G1 function to accumulate a G1 value to an address
-            function g1_acc(pR, pP) {
-                let mIn := mload(0x40)
-                mstore(mIn, mload(pR))
-                mstore(add(mIn, 32), mload(add(pR, 32)))
-                mstore(add(mIn, 64), mload(pP))
-                mstore(add(mIn, 96), mload(add(pP, 32)))
-
-                let success := staticcall(sub(gas(), 2000), 6, mIn, 128, pR, 64)
-
-                if iszero(success) {
-                    mstore(0, 0)
-                    return(0, 0x20)
-                }
-            }
-
-            // G1 function to multiply a G1 value to value in an address
-            function g1_mulAcc(pR, pP, s) {
-                let success
-                let mIn := mload(0x40)
-                mstore(mIn, calldataload(pP))
-                mstore(add(mIn, 32), calldataload(add(pP, 32)))
-                mstore(add(mIn, 64), s)
-
-                success := staticcall(sub(gas(), 2000), 7, mIn, 96, mIn, 64)
-
-                if iszero(success) {
-                    mstore(0, 0)
-                    return(0, 0x20)
-                }
-
-                mstore(add(mIn, 64), mload(pR))
-                mstore(add(mIn, 96), mload(add(pR, 32)))
-
-                success := staticcall(sub(gas(), 2000), 6, mIn, 128, pR, 64)
-
-                if iszero(success) {
-                    mstore(0, 0)
-                    return(0, 0x20)
-                }
-            }
-
-            // G1 function to multiply a G1 value(x,y) to value in an address
-            function g1_mulAccC(pR, x, y, s) {
-                let success
-                let mIn := mload(0x40)
-                mstore(mIn, x)
-                mstore(add(mIn, 32), y)
-                mstore(add(mIn, 64), s)
-
-                success := staticcall(sub(gas(), 2000), 7, mIn, 96, mIn, 64)
-
-                if iszero(success) {
-                    mstore(0, 0)
-                    return(0, 0x20)
-                }
-
-                mstore(add(mIn, 64), mload(pR))
-                mstore(add(mIn, 96), mload(add(pR, 32)))
-
-                success := staticcall(sub(gas(), 2000), 6, mIn, 128, pR, 64)
-
-                if iszero(success) {
-                    mstore(0, 0)
-                    return(0, 0x20)
-                }
-            }
-
+            // The pairing is checked with A1 = [F]_1 - [E]_1 - [J]_1 + y·[W']_1, that is computed
+            // with a single multi scalar multiplication. This function stores the pairs
+            // (point, scalar) of [F]_1, -[E]_1 and -[J]_1. The only term that is not a pair
+            // is [C0]_1, that is added afterwards as its scalar is one.
             function computeFEJ(pMem) {
                 // Prepare shared numerator between F, E and J to reuse it
                 let y := mload(add(pMem, pY))
@@ -808,70 +818,65 @@ contract FflonkVerifier {
                 let quotient1 := mulmod(mload(add(pMem, pAlpha)), mulmod(numerator, mload(add(pMem, pDenH1)), q), q)
                 let quotient2 := mulmod(mulmod(mload(add(pMem, pAlpha)), mload(add(pMem, pAlpha)), q), mulmod(numerator, mload(add(pMem, pDenH2)), q), q)
 
-                // Compute full batched polynomial commitment [F]_1
-                mstore(add(pMem, pF), C0x)
-                mstore(add(pMem, add(pF, 32)), C0y)
-                g1_mulAcc(add(pMem, pF), pC1, quotient1)
-                g1_mulAcc(add(pMem, pF), pC2, quotient2)
+                let p
 
-                // Compute group-encoded batch evaluation [E]_1
-                g1_mulAccC(add(pMem, pE), G1x, G1y, addmod(mload(add(pMem, pR0)), addmod(mulmod(quotient1, mload(add(pMem, pR1)),q), mulmod(quotient2, mload(add(pMem, pR2)),q), q), q))
+                // Full batched polynomial commitment [F]_1 = [C0]_1 + quotient1·[C1]_1 + quotient2·[C2]_1
+                p := add(pMem, pMsmC1)
+                calldatacopy(p, pC1, 128)
+                mstore(add(p, 128), quotient1)
 
-                // Compute the full difference [J]_1
-                g1_mulAcc(add(pMem, pJ), pW1, numerator)
+                p := add(pMem, pMsmC2)
+                calldatacopy(p, pC2, 128)
+                mstore(add(p, 128), quotient2)
+
+                // Group-encoded batch evaluation -[E]_1
+                p := add(pMem, pMsmG1)
+<%- _mstore("p", 0, "G1_", 4, "                ") %>
+                mstore(add(p, 128), mod(sub(q, addmod(mload(add(pMem, pR0)), addmod(mulmod(quotient1, mload(add(pMem, pR1)),q), mulmod(quotient2, mload(add(pMem, pR2)),q), q), q)), q))
+
+                // The full difference -[J]_1
+                p := add(pMem, pMsmW1)
+                calldatacopy(p, pW1, 128)
+                mstore(add(p, 128), mod(sub(q, numerator), q))
             }
 
             // Validate all evaluations with a pairing checking that e([F]_1 - [E]_1 - [J]_1 + y[W2]_1, [1]_2) == e([W']_1, [x]_2)
             function checkPairing(pMem) -> isOk {
-                let mIn := mload(0x40)
+                let _pPairing := add(pMem, pPairing)
+                let _pMsm := add(pMem, pMsm)
 
-                // First pairing value
-                // Compute -E
-                mstore(add(add(pMem, pE), 32), mod(sub(qf, mload(add(add(pMem, pE), 32))), qf))
-                // Compute -J
-                mstore(add(add(pMem, pJ), 32), mod(sub(qf, mload(add(add(pMem, pJ), 32))), qf))
-                // F = F - E - J + y·W2
-                g1_acc(add(pMem, pF), add(pMem, pE))
-                g1_acc(add(pMem, pF), add(pMem, pJ))
-                g1_mulAcc(add(pMem, pF), pW2, mload(add(pMem, pY)))
+                // y·[W']_1
+                let p := add(pMem, pMsmW2)
+                calldatacopy(p, pW2, 128)
+                mstore(add(p, 128), mload(add(pMem, pY)))
 
-                mstore(mIn, mload(add(pMem, pF)))
-                mstore(add(mIn, 32), mload(add(add(pMem, pF), 32)))
+                // A1: all the pairs and [C0]_1. It is the first G1 point of the pairing
+                callPrecompile(BLS12_G1MSM, _pMsm, <%= 160 * _msmPairs.length %>, _pMsm, 128)
 
-                // Second pairing value
-                mstore(add(mIn, 64), G2x2)
-                mstore(add(mIn, 96), G2x1)
-                mstore(add(mIn, 128), G2y2)
-                mstore(add(mIn, 160), G2y1)
+<%- _mstore("_pMsm", 128, "C0_", 4, "                ") %>
 
-                // Third pairing value
-                // Compute -W2
-                mstore(add(mIn, 192), calldataload(pW2))
-                let s := calldataload(add(pW2, 32))
-                s := mod(sub(qf, s), qf)
-                mstore(add(mIn, 224), s)
+                callPrecompile(BLS12_G1ADD, _pMsm, 256, _pPairing, 128)
 
-                // Fourth pairing value
-                mstore(add(mIn, 256), X2x2)
-                mstore(add(mIn, 288), X2x1)
-                mstore(add(mIn, 320), X2y2)
-                mstore(add(mIn, 352), X2y1)
+                // -[1]_2
+<%- _mstore("_pPairing", 128, "negG2_", 8, "                ") %>
 
-                let success := staticcall(sub(gas(), 2000), 8, mIn, 384, mIn, 0x20)
+                // [W']_1
+                calldatacopy(add(_pPairing, 384), pW2, 128)
 
-                isOk := and(success, mload(mIn))
+                // [x]_2
+<%- _mstore("_pPairing", 512, "X2_", 8, "                ") %>
+
+                // e(A1, -[1]_2) * e([W']_1, [x]_2) == 1
+                callPrecompile(BLS12_PAIRING_CHECK, _pPairing, 768, _pPairing, 32)
+
+                isOk := eq(mload(_pPairing), 1)
             }
 
             let pMem := mload(0x40)
             mstore(0x40, add(pMem, lastMem))
 
             // Check proof data is well-formed
-            checkProofData()
-
-            // Check public signals are in the field
-            <% for (let i=0; i<Math.max(nPublic, 1); i++) { %>
-            checkField(calldataload(add(pubSignals, <%= i * 32 %>)))
-            <% } %>
+            checkProofData(pubSignals)
 
             // Compute the challenges: beta, gamma, xi, alpha and y ∈ F, h1w4/h2w3/h3w3 roots, xiN and zh(xi)
             computeChallenges(pMem, pubSignals)

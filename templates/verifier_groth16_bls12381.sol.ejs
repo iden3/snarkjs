@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: GPL-3.0
+/*
+    Copyright 2021 0KIMS association.
+
+    This file is generated with [snarkJS](https://github.com/iden3/snarkjs).
+
+    snarkJS is a free software: you can redistribute it and/or modify it
+    under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    snarkJS is distributed in the hope that it will be useful, but WITHOUT
+    ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+    or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public
+    License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with snarkJS. If not, see <https://www.gnu.org/licenses/>.
+*/
+<%
+    // Base field size of BLS12-381
+    const _q = 0x1a0111ea397fe69a4b1ba7b6434bacd764774b84f38512bf6730d2a0f6b0f6241eabfffeb153ffffb9feffffffffaaabn;
+
+    // A base field element as 64 bytes big endian
+    const _fp = (v) => BigInt(v).toString(16).padStart(128, "0");
+    const _neg = (v) => (BigInt(v) == 0n ? 0n : _q - BigInt(v));
+    const _words = (s) => s.match(/.{64}/g).map((w) => "0x" + w);
+
+    // Points come as [x, y, z] where z is zero only for the point at infinity
+    const _isZero = (P) => [].concat(P[2]).every((c) => BigInt(c) == 0n);
+
+    // Words of a G1 point (x, y)
+    const _g1 = (P) => _words(_isZero(P) ? "0".repeat(256) : _fp(P[0]) + _fp(P[1]));
+
+    // Words of the opposite of a G2 point (x.c0, x.c1, -y.c0, -y.c1)
+    const _negG2 = (P) => _words(_isZero(P) ? "0".repeat(512) : _fp(P[0][0]) + _fp(P[0][1]) + _fp(_neg(P[1][0])) + _fp(_neg(P[1][1])));
+
+    const _alpha = _g1(vk_alpha_1);
+    const _negBeta = _negG2(vk_beta_2);
+    const _negGamma = _negG2(vk_gamma_2);
+    const _negDelta = _negG2(vk_delta_2);
+    const _IC = IC.map(_g1);
+
+    // Size of the buffer used to compute vk_x: nPublic pairs (point, scalar) and two points
+    const _msmSize = Math.max(nPublic * 160, 256);
+-%>
+
+pragma solidity >=0.7.0 <0.9.0;
+
+/*
+    Verifier for the BLS12-381 curve.
+
+    It uses the precompiled contracts of EIP-2537, so it only works in chains that have them.
+
+    Points are encoded as those contracts take them. An element of the base field is 64
+    bytes big endian (two words, the first one with its 16 top bytes set to zero), a G1
+    point is its two coordinates (4 words) and a G2 point is x.c0, x.c1, y.c0, y.c1 (8 words).
+    The point at infinity is all zeros.
+*/
+contract Groth16Verifier {
+    // Scalar field size
+    uint256 constant r    = 52435875175126190479447740508185965837690552500527637822603658699938581184513;
+
+    // Precompiled contracts (EIP-2537)
+    uint256 constant BLS12_G1ADD = 0x0b;
+    uint256 constant BLS12_G1MSM = 0x0c;
+    uint256 constant BLS12_PAIRING_CHECK = 0x0f;
+
+    // Verification Key data
+    // The G2 points are stored negated, so that the proof is used as it is received:
+    //     e(A, B) * e(alpha, -beta) * e(vk_x, -gamma) * e(C, -delta) == 1
+<% for (let j = 0; j < 4; j++) { -%>
+    uint256 constant alpha_<%= j %> = <%= _alpha[j] %>;
+<% } -%>
+<% for (let j = 0; j < 8; j++) { -%>
+    uint256 constant negBeta_<%= j %> = <%= _negBeta[j] %>;
+<% } -%>
+<% for (let j = 0; j < 8; j++) { -%>
+    uint256 constant negGamma_<%= j %> = <%= _negGamma[j] %>;
+<% } -%>
+<% for (let j = 0; j < 8; j++) { -%>
+    uint256 constant negDelta_<%= j %> = <%= _negDelta[j] %>;
+<% } -%>
+
+<% for (let i = 0; i < _IC.length; i++) { -%>
+<% for (let j = 0; j < 4; j++) { -%>
+    uint256 constant IC<%= i %>_<%= j %> = <%= _IC[i][j] %>;
+<% } -%>
+<% } -%>
+
+    // Memory data
+    uint32 constant pPairing = 0;       // 4 pairs (G1, G2): 4 * 384 bytes
+    uint32 constant pMsm = 1536;        // Buffer to compute vk_x: <%= _msmSize %> bytes
+
+    uint32 constant pLastMem = <%= 1536 + _msmSize %>;
+
+    function verifyProof(uint256[4] calldata _pA, uint256[8] calldata _pB, uint256[4] calldata _pC, uint256[<%= Math.max(nPublic, 1) %>] calldata _pubSignals) public view returns (bool) {
+        assembly {
+            function checkField(v) {
+                if iszero(lt(v, r)) {
+                    mstore(0, 0)
+                    return(0, 0x20)
+                }
+            }
+
+            // Calls a precompiled contract that must return outLen bytes.
+            // The points received are validated by the precompiled contracts: the call
+            // fails if a coordinate is not in the base field or a point is not in the curve.
+            // G1MSM and PAIRING_CHECK also fail if a point is not in the right subgroup.
+            // The length of the returned data is checked because, in a chain without these
+            // precompiled contracts, the call succeeds and returns nothing.
+            function callPrecompile(addr, pIn, inLen, pOut, outLen) {
+                let success := staticcall(sub(gas(), 2000), addr, pIn, inLen, pOut, outLen)
+
+                if iszero(and(success, eq(returndatasize(), outLen))) {
+                    mstore(0, 0)
+                    return(0, 0x20)
+                }
+            }
+
+            function checkPairing(pA, pB, pC, pubSignals, pMem) -> isOk {
+                let _pPairing := add(pMem, pPairing)
+                let _pVk := add(_pPairing, 768)
+
+<% if (nPublic > 0) { -%>
+                // Compute the linear combination vk_x = IC0 + sum(pubSignals[i] * IC[i+1])
+                let _pMsm := add(pMem, pMsm)
+
+<% for (let i = 1; i <= nPublic; i++) { -%>
+                mstore(add(_pMsm, <%= (i-1)*160 %>), IC<%= i %>_0)
+                mstore(add(_pMsm, <%= (i-1)*160 + 32 %>), IC<%= i %>_1)
+                mstore(add(_pMsm, <%= (i-1)*160 + 64 %>), IC<%= i %>_2)
+                mstore(add(_pMsm, <%= (i-1)*160 + 96 %>), IC<%= i %>_3)
+                mstore(add(_pMsm, <%= (i-1)*160 + 128 %>), calldataload(add(pubSignals, <%= (i-1)*32 %>)))
+
+<% } -%>
+                callPrecompile(BLS12_G1MSM, _pMsm, <%= nPublic*160 %>, _pMsm, 128)
+
+                mstore(add(_pMsm, 128), IC0_0)
+                mstore(add(_pMsm, 160), IC0_1)
+                mstore(add(_pMsm, 192), IC0_2)
+                mstore(add(_pMsm, 224), IC0_3)
+
+                callPrecompile(BLS12_G1ADD, _pMsm, 256, _pVk, 128)
+<% } else { -%>
+                // The circuit has no public signals: vk_x = IC0
+                mstore(_pVk, IC0_0)
+                mstore(add(_pVk, 32), IC0_1)
+                mstore(add(_pVk, 64), IC0_2)
+                mstore(add(_pVk, 96), IC0_3)
+<% } -%>
+
+                // A
+                calldatacopy(_pPairing, pA, 128)
+
+                // B
+                calldatacopy(add(_pPairing, 128), pB, 256)
+
+                // alpha1
+                mstore(add(_pPairing, 384), alpha_0)
+                mstore(add(_pPairing, 416), alpha_1)
+                mstore(add(_pPairing, 448), alpha_2)
+                mstore(add(_pPairing, 480), alpha_3)
+
+                // -beta2
+                mstore(add(_pPairing, 512), negBeta_0)
+                mstore(add(_pPairing, 544), negBeta_1)
+                mstore(add(_pPairing, 576), negBeta_2)
+                mstore(add(_pPairing, 608), negBeta_3)
+                mstore(add(_pPairing, 640), negBeta_4)
+                mstore(add(_pPairing, 672), negBeta_5)
+                mstore(add(_pPairing, 704), negBeta_6)
+                mstore(add(_pPairing, 736), negBeta_7)
+
+                // vk_x is already at _pPairing + 768
+
+                // -gamma2
+                mstore(add(_pPairing, 896), negGamma_0)
+                mstore(add(_pPairing, 928), negGamma_1)
+                mstore(add(_pPairing, 960), negGamma_2)
+                mstore(add(_pPairing, 992), negGamma_3)
+                mstore(add(_pPairing, 1024), negGamma_4)
+                mstore(add(_pPairing, 1056), negGamma_5)
+                mstore(add(_pPairing, 1088), negGamma_6)
+                mstore(add(_pPairing, 1120), negGamma_7)
+
+                // C
+                calldatacopy(add(_pPairing, 1152), pC, 128)
+
+                // -delta2
+                mstore(add(_pPairing, 1280), negDelta_0)
+                mstore(add(_pPairing, 1312), negDelta_1)
+                mstore(add(_pPairing, 1344), negDelta_2)
+                mstore(add(_pPairing, 1376), negDelta_3)
+                mstore(add(_pPairing, 1408), negDelta_4)
+                mstore(add(_pPairing, 1440), negDelta_5)
+                mstore(add(_pPairing, 1472), negDelta_6)
+                mstore(add(_pPairing, 1504), negDelta_7)
+
+                callPrecompile(BLS12_PAIRING_CHECK, _pPairing, 1536, _pPairing, 32)
+
+                isOk := eq(mload(_pPairing), 1)
+            }
+
+            let pMem := mload(0x40)
+            mstore(0x40, add(pMem, pLastMem))
+
+<% if (nPublic > 0) { -%>
+            // Validate that all the public signals ∈ F
+<% for (let i = 0; i < nPublic; i++) { -%>
+            checkField(calldataload(add(_pubSignals, <%= i*32 %>)))
+<% } -%>
+<% } else { -%>
+            // The circuit has no public signals: the only element of the array must be zero
+            if calldataload(_pubSignals) {
+                mstore(0, 0)
+                return(0, 0x20)
+            }
+<% } -%>
+
+            // Validate the proof
+            let isValid := checkPairing(_pA, _pB, _pC, _pubSignals, pMem)
+
+            mstore(0, isValid)
+            return(0, 0x20)
+        }
+    }
+}
