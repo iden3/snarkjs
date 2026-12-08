@@ -29,7 +29,12 @@ describe("Aliasing in the verifiers", function () {
     // Where the points and the evaluations of the proof of each protocol are
     const protocols = {
         groth16: {
-            setup: (c, zkey) => snarkjs.zKey.newZKey(c.r1cs, c.ptau, zkey),
+            setup: async (c, zkey) => {
+                // A key can not be exported from a zkey that has no contributions
+                const zkey0 = { type: "mem" };
+                await snarkjs.zKey.newZKey(c.r1cs, c.ptau, zkey0);
+                await snarkjs.zKey.contribute(zkey0, zkey, "Test", "Entropy");
+            },
             g1: ["pi_a", "pi_c"],
             g2: ["pi_b"],
             evaluations: [],

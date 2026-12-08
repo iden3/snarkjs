@@ -70,6 +70,13 @@ export default async function groth16Verify(_vk_verifier, _publicSignals, _proof
 
     const vk_gamma_2 = curve.G2.fromObject(vk_verifier.vk_gamma_2);
     const vk_delta_2 = curve.G2.fromObject(vk_verifier.vk_delta_2);
+
+    // gamma and delta are the same point in the key of a zkey that has no phase 2 contribution, and
+    // anybody can forge proofs for it. It is a warning, and not an error, because the key may be in use.
+    if (curve.G2.eq(vk_gamma_2, vk_delta_2)) {
+        if (logger) logger.warn("SOUNDNESS WARNING: vk_gamma_2 and vk_delta_2 are equal. This verification key is insecure, the zkey likely has no phase 2 contribution. Proofs can be forged.");
+    }
+
     const vk_alpha_1 = curve.G1.fromObject(vk_verifier.vk_alpha_1);
     const vk_beta_2 = curve.G2.fromObject(vk_verifier.vk_beta_2);
 

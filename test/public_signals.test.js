@@ -46,7 +46,10 @@ describe("Public signals validation", function () {
             before( async () => {
                 const r1cs = path.join("test", dir, "circuit.r1cs");
                 if (protocol == "groth16") {
-                    await snarkjs.zKey.newZKey(r1cs, ptau, zkey);
+                    // A key can not be exported from a zkey that has no contributions
+                    const zkey0 = {type: "mem"};
+                    await snarkjs.zKey.newZKey(r1cs, ptau, zkey0);
+                    await snarkjs.zKey.contribute(zkey0, zkey, "Test", "Entropy");
                 } else {
                     await snarkjs[protocol].setup(r1cs, ptau, zkey);
                 }

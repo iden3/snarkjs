@@ -168,12 +168,19 @@ describe("Smart contracts test suite", function () {
         )).to.be.equal(false);
     });
 
+    // A verifier can not be exported from a zkey that has no contributions
+    async function newGroth16ZKey(r1csFilename, zkeyFilename) {
+        const zkey0 = { type: "mem" };
+        await snarkjs.zKey.newZKey(r1csFilename, ptauFilename, zkey0);
+        await snarkjs.zKey.contribute(zkey0, zkeyFilename, "Test", "Entropy");
+    }
+
     async function groth16Verify(r1csFilename, wtnsFilename) {
         const solidityVerifierFilename = path.join("contracts", "groth16.sol");
 
         const zkeyFilename = { type: "mem" };
 
-        await snarkjs.zKey.newZKey(r1csFilename, ptauFilename, zkeyFilename);
+        await newGroth16ZKey(r1csFilename, zkeyFilename);
         const { proof: proof, publicSignals: publicInputs } = await snarkjs.groth16.prove(zkeyFilename, wtnsFilename);
 
         const proofA = [proof.pi_a[0], proof.pi_a[1]];
@@ -209,7 +216,7 @@ describe("Smart contracts test suite", function () {
         const solidityVerifierFilename = path.join("contracts", "groth16.sol");
         const zkeyFilename = { type: "mem" };
 
-        await snarkjs.zKey.newZKey(r1csFilename, ptauFilename, zkeyFilename);
+        await newGroth16ZKey(r1csFilename, zkeyFilename);
         const { proof, publicSignals } = await snarkjs.groth16.prove(zkeyFilename, wtnsFilename);
 
         const verifierCode = await snarkjs.zKey.exportSolidityVerifier(zkeyFilename, templates);
@@ -231,7 +238,7 @@ describe("Smart contracts test suite", function () {
 
         const zkeyFilename = { type: "mem" };
 
-        await snarkjs.zKey.newZKey(r1csFilename, ptauFilename, zkeyFilename);
+        await newGroth16ZKey(r1csFilename, zkeyFilename);
         const { proof: proof, publicSignals: publicInputs } = await snarkjs.groth16.prove(zkeyFilename, wtnsFilename);
 
         const proofA = [proof.pi_a[0], proof.pi_a[1]];

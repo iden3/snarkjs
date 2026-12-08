@@ -446,6 +446,8 @@ snarkjs zkey export verificationkey circuit_final.zkey verification_key.json
 ```
 We export the verification key from `circuit_final.zkey` into `verification_key.json`.
 
+For Groth16, the command fails if the `zkey` has no phase 2 contribution (steps 16 to 20): anybody can forge proofs for the key of such a `zkey`. The same applies to the export of the Solidity verifier (step 25). `snarkjs groth16 verify` and `snarkjs zkey verify` print a warning when they find a key or a `zkey` like that.
+
 
 ### 23. Create the proof
 

@@ -42,7 +42,12 @@ describe("BLS12-381 smart contracts test suite", function () {
         groth16: {
             contractName: "Groth16Verifier",
             fileName: path.join("contracts", "groth16.sol"),
-            setup: (r1cs, zkey) => snarkjs.zKey.newZKey(r1cs, ptauFilename, zkey),
+            setup: async (r1cs, zkey) => {
+                // A key can not be exported from a zkey that has no contributions
+                const zkey0 = { type: "mem" };
+                await snarkjs.zKey.newZKey(r1cs, ptauFilename, zkey0);
+                await snarkjs.zKey.contribute(zkey0, zkey, "Test", "Entropy");
+            },
             prove: (zkey, wtns) => snarkjs.groth16.prove(zkey, wtns),
             verify: (vk, pub, proof) => snarkjs.groth16.verify(vk, pub, proof),
             exportCallData: (proof, pub) => snarkjs.groth16.exportSolidityCallData(proof, pub),

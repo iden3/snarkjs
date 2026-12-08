@@ -233,6 +233,10 @@ async function verifyFromInit(opened, initFileName, pTauFileName, zkeyFileName, 
     }
     if (logger) logger.info("-------------------------");
 
+    if (mpcParams.contributions.length == 0) {
+        if (logger) logger.warn("SOUNDNESS WARNING: This zkey has no phase 2 contribution. Proofs can be forged for its verification key.");
+    }
+
     if (logger) logger.info("ZKey Ok!");
 
     return true;
