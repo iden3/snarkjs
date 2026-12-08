@@ -5,7 +5,7 @@ import { Scalar } from "ffjavascript";
 
 import * as snarkjs from "../main.js";
 import { getCurveFromName } from "../src/curves.js";
-import { assertValidPoints } from "../src/mpc_applykey.js";
+import { assertValidPoints, assertCanonicalUncompressedPoints } from "../src/mpc_applykey.js";
 
 // Buffer with the affine points G, 2G, ..., nG (little endian montgomery)
 function buildValidPoints(G, n) {
@@ -41,6 +41,14 @@ function addModulus(curve, buff) {
     const v = Scalar.add(Scalar.fromRprLE(buff, 0, n8), curve.q);
     assert(Scalar.bitLength(v) <= n8*8);
     Scalar.toRprLE(buff, 0, v, n8);
+}
+
+// The same for the base field element at the position pos of a buffer of uncompressed points (big endian, not montgomery)
+function addModulusBE(curve, buff, pos) {
+    const n8 = curve.F1.n8;
+    const v = Scalar.add(Scalar.fromRprBE(buff, pos, n8), curve.q);
+    assert(Scalar.bitLength(v) <= n8*8);
+    Scalar.toRprBE(buff, pos, v, n8);
 }
 
 // Overwrites the y coordinate of a point with its x coordinate, so that the point is not in the curve anymore
@@ -113,6 +121,69 @@ describe("Ceremony points validation", function () {
                 });
             }
         });
+
+        // The points of the challenge files are uncompressed: big endian and not in montgomery form
+        describe(`assertCanonicalUncompressedPoints ${curveName}`, () => {
+            let curve;
+
+            before( async () => {
+                curve = await getCurveFromName(curveName);
+            });
+            after( async () => {
+                await curve.terminate();
+            });
+
+            for (const groupName of ["G1", "G2"]) {
+                it (`${groupName}: should accept the points in the canonical form and the point at infinity`, async () => {
+                    const G = curve[groupName];
+                    const sG = G.F.n8*2;
+                    const buffLEM = buildValidPoints(G, 100);
+                    // The point at infinity as snarkjs writes it: all the bytes are zero
+                    buffLEM.fill(0, 7*sG, 8*sG);
+                    const buff = await G.batchLEMtoU(buffLEM);
+                    assert(buff.subarray(7*sG, 8*sG).every((b) => b == 0));
+                    // The point at infinity as other implementations write it: only the flag is set
+                    buff.fill(0, 9*sG, 10*sG);
+                    buff[9*sG] = 0x40;
+
+                    assertCanonicalUncompressedPoints(curve, groupName, buff, "test");
+                    await assertValidPoints(curve, groupName, await G.batchUtoLEM(buff), "test");
+                });
+
+                it (`${groupName}: should reject a point with a non canonical coordinate`, async () => {
+                    const G = curve[groupName];
+                    const sG = G.F.n8*2;
+                    const valid = await G.batchLEMtoU(buildValidPoints(G, 100));
+
+                    // Every base field element of the point: two in G1 and four in G2
+                    for (let pos=0; pos<sG; pos+=curve.F1.n8) {
+                        const buff = valid.slice();
+                        addModulusBE(curve, buff, 42*sG + pos);
+
+                        assert.throws(() => assertCanonicalUncompressedPoints(curve, groupName, buff, "test"), /test: Point 42 is not valid. It has a non canonical coordinate/);
+                    }
+                });
+
+                it (`${groupName}: should reject the flag of the point at infinity with something else set`, async () => {
+                    const G = curve[groupName];
+                    const sG = G.F.n8*2;
+                    const valid = await G.batchLEMtoU(buildValidPoints(G, 100));
+
+                    const modifications = [
+                        (buff) => { buff[42*sG] |= 0x40; },                                     // In a point that is not the infinity
+                        (buff) => { buff.fill(0, 42*sG, 43*sG); buff[42*sG] = 0xC0; },          // With another flag
+                        (buff) => { buff.fill(0, 42*sG, 43*sG); buff[42*sG] = 0x41; },          // With another bit of the first byte
+                        (buff) => { buff.fill(0, 42*sG, 43*sG); buff[42*sG] = 0x40; buff[43*sG - 1] = 1; },     // With the last byte
+                    ];
+                    for (const modify of modifications) {
+                        const buff = valid.slice();
+                        modify(buff);
+
+                        assert.throws(() => assertCanonicalUncompressedPoints(curve, groupName, buff, "test"), /test: Point 42 is not valid. It has a non canonical coordinate/);
+                    }
+                });
+            }
+        });
     }
 
     describe("Contributions to a file with points that are not valid", () => {
@@ -172,6 +243,14 @@ describe("Ceremony points validation", function () {
             await assert.rejects(snarkjs.powersOfTau.challengeContribute(curve, modified, {type: "mem"}, "Entropy1"), /tauG1: Point 3 is not valid/);
         });
 
+        it ("powersoftau challenge contribute should reject a tauG1 point with a non canonical coordinate", async () => {
+            const modified = cloneMemFile(ptauChallenge);
+            // The y coordinate of the point 3
+            addModulusBE(curve, modified.data, 64 + 3*sG1 + sG1/2);
+
+            await assert.rejects(snarkjs.powersOfTau.challengeContribute(curve, modified, {type: "mem"}, "Entropy1"), /tauG1: Point 3 is not valid. It has a non canonical coordinate/);
+        });
+
         it ("zkey contribute should accept a valid file", async () => {
             await snarkjs.zKey.contribute(zkey, {type: "mem"}, "C1", "Entropy1");
         });
@@ -210,5 +289,27 @@ describe("Ceremony points validation", function () {
 
             await assert.rejects(snarkjs.zKey.bellmanContribute(curve, modified, {type: "mem"}, "Entropy1"), /H: Point 3 is not valid/);
         });
+
+        it ("zkey bellman contribute should reject a point of the H section with a non canonical coordinate", async () => {
+            const modified = cloneMemFile(bellmanChallenge);
+            const posNIC = 3*sG1 + 3*sG2;
+            const nIC = new DataView(modified.data.buffer, modified.data.byteOffset).getUint32(posNIC, false);
+            const posH = posNIC + 4 + nIC*sG1 + 4;
+            // The y coordinate of the point 3
+            addModulusBE(curve, modified.data, posH + 3*sG1 + sG1/2);
+
+            await assert.rejects(snarkjs.zKey.bellmanContribute(curve, modified, {type: "mem"}, "Entropy1"), /H: Point 3 is not valid. It has a non canonical coordinate/);
+        });
+
+        for (const pointName of ["delta1", "delta2"]) {
+            it (`zkey bellman contribute should reject a ${pointName} point with a non canonical coordinate`, async () => {
+                const modified = cloneMemFile(bellmanChallenge);
+                // alpha1, beta1, beta2, gamma2, delta1, delta2. The y coordinate is the second half of the point
+                const posY = (pointName == "delta1") ? 2*sG1 + 2*sG2 + sG1/2 : 3*sG1 + 2*sG2 + sG2/2;
+                addModulusBE(curve, modified.data, posY);
+
+                await assert.rejects(snarkjs.zKey.bellmanContribute(curve, modified, {type: "mem"}, "Entropy1"), new RegExp(`${pointName}: Point 0 is not valid. It has a non canonical coordinate`));
+            });
+        }
     });
 });

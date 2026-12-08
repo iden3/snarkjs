@@ -102,6 +102,62 @@ function isNegatedPoint(buffP, buffNeg, o, sF, n8, qLE) {
 }
 
 /*
+    The points of a challenge file are in affine coordinates, big endian and not in montgomery form
+    (uncompressed). The conversion to montgomery reduces the coordinates, so assertValidPoints, that runs
+    after it, can not see if they were canonical. They are checked here, before the conversion.
+
+    This function throws an error unless every point of the buffer is one of:
+        - A point with canonical coordinates (lower than the base field modulus)
+        - The point at infinity with its flag, as other implementations write it: the first byte is 0x40
+          and the rest of the bytes are zero
+
+    snarkjs writes the point at infinity with all the bytes set to zero, which fulfills the first rule.
+
+    buffU: Points in affine coordinates (big endian, not montgomery), as stored in the challenge files.
+*/
+export function assertCanonicalUncompressedPoints(curve, groupName, buffU, sectionName) {
+    const G = curve[groupName];
+    const n8 = curve.F1.n8;             // Size of a base field element
+    const sG = G.F.n8*2;                // Size of an affine point
+
+    if (!(buffU instanceof Uint8Array) || (buffU.byteLength % sG != 0)) {
+        throw new Error(`${sectionName}: Invalid buffer of ${groupName} points`);
+    }
+
+    const nPoints = buffU.byteLength / sG;
+    const qBE = new Uint8Array(n8);
+    Scalar.toRprBE(qBE, 0, curve.q, n8);
+
+    for (let i=0; i<nPoints; i++) {
+        const o = i*sG;
+        let canonical = true;
+        if (buffU[o] & 0x40) {
+            // The flag of the point at infinity: nothing else can be set
+            canonical = (buffU[o] == 0x40);
+            for (let j=o+1; j<o+sG; j++) {
+                if (buffU[j] != 0) canonical = false;
+            }
+        } else {
+            for (let c=o; c<o+sG; c+=n8) {
+                if (!isLowerThanBE(buffU, c, qBE)) canonical = false;
+            }
+        }
+        if (!canonical) {
+            throw new Error(`${sectionName}: Point ${i} is not valid. It has a non canonical coordinate`);
+        }
+    }
+}
+
+// Checks that the big endian integer of buff at offset o is lower than qBE
+function isLowerThanBE(buff, o, qBE) {
+    for (let i=0; i<qBE.length; i++) {
+        if (buff[o+i] < qBE[i]) return true;
+        if (buff[o+i] > qBE[i]) return false;
+    }
+    return false;
+}
+
+/*
     This function creates a new section in the fdTo file with id idSection.
     It multiplies the points in fdFrom by first, first*inc, first*inc^2, ....
     nPoint Times.
@@ -144,6 +200,7 @@ export async function applyKeyToChallengeSection(fdOld, fdNew, responseHasher, c
         if (logger) logger.debug(`Applying key ${sectionName}: ${i}/${nPoints}`);
         const n= Math.min(nPoints-i, chunkSize );
         const buffInU = await fdOld.read(n * sG);
+        assertCanonicalUncompressedPoints(curve, groupName, buffInU, sectionName);
         const buffInLEM = await G.batchUtoLEM(buffInU);
         await assertValidPoints(curve, groupName, buffInLEM, sectionName);
         const buffOutLEM = await G.batchApplyKey(buffInLEM, t, inc);
