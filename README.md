@@ -289,6 +289,8 @@ You should see the following output:
 
 This information fits with our mental map of the circuit we created: we had two private inputs `a` and `b`, one output `c`, and a thousand constraints of the form `a * b = c.`
 
+With the option `-ca` the command also counts the constraints and the additions that the circuit has in PLONK and FFLONK, where every constraint of the `r1cs` is turned into one or more gates. They determine the size of the powers of tau that those setups need.
+
 ### 12. Print the constraints
 ```sh
 snarkjs r1cs print circuit.r1cs circuit.sym

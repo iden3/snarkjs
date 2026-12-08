@@ -135,8 +135,10 @@ const commands = [
     },
     {
         cmd: "r1cs info [circuit.r1cs]",
-        description: "Print statistiscs of a circuit",
+        description: "Print statistics of a circuit",
+        longDescription: "Print statistics of a circuit.\nOptions:\n-ca or --checkadditions : Count also the constraints and the additions that the circuit has in plonk and fflonk",
         alias: ["ri", "info -r|r1cs:circuit.r1cs"],
+        options: "-verbose|v -checkadditions|ca",
         action: r1csInfo
     },
     {
@@ -412,7 +414,7 @@ async function r1csInfo(params, options) {
 
     if (options.verbose) Logger.setLogLevel("DEBUG");
 
-    await r1cs.info(r1csName, logger);
+    await r1cs.info(r1csName, logger, {checkAdditions: !!options.checkadditions});
 
 
     return 0;
