@@ -69,7 +69,7 @@
   "devDependencies": {
     "@rollup/plugin-commonjs": "^29.1.0",
     "@rollup/plugin-json": "^4.1.0",
-    "@rollup/plugin-node-resolve": "^14.0.0",
+    "@rollup/plugin-node-resolve": "^16.0.3",
     "@rollup/plugin-replace": "^4.0.0",
     "@rollup/plugin-terser": "^1.1.0",
     "@rollup/plugin-virtual": "^3.1.0",
