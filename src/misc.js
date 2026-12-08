@@ -241,6 +241,19 @@ export function byteArray2hex(byteArray) {
     }).join("");
 }
 
+// Checks that o is an array of n native BigInts.
+// It is used to validate the public signals after unstringifyBigInts, that only converts the strings
+// with a canonical decimal or hexadecimal number. Any other value must be rejected, because it would
+// not be parsed in the same way by the range check, by the encoding and by the application.
+export function isBigIntArray(o, n) {
+    if (!Array.isArray(o) || o.length != n) return false;
+    // Check every index, because every() skips the empty slots of a sparse array
+    for (let i = 0; i < n; i++) {
+        if (typeof o[i] !== "bigint") return false;
+    }
+    return true;
+}
+
 export function stringifyBigIntsWithField(Fr, o) {
     if (o instanceof Uint8Array)  {
         return Fr.toString(o);
