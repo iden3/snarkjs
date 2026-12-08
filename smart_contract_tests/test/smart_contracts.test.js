@@ -71,6 +71,14 @@ describe("Smart contracts test suite", function () {
         )).to.be.equal(true);
     });
 
+    it("Plonk exportSolidityCallData output verifies on-chain", async () => {
+        expect(await plonkVerify(
+            path.join("../test", "circuit2", "circuit.r1cs"),
+            path.join("../test", "circuit2", "witness.wtns"),
+            { exportedCallData: true }
+        )).to.be.equal(true);
+    });
+
     it("Plonk smart contract 1 aliased input", async () => {
         expect(await plonkVerify(
             path.join("../test", "plonk_circuit", "circuit.r1cs"),
@@ -106,6 +114,14 @@ describe("Smart contracts test suite", function () {
         expect(await fflonkVerify(
             path.join("../test", "fflonk", "circuit.r1cs"),
             path.join("../test", "fflonk", "witness.wtns")
+        )).to.be.equal(true);
+    });
+
+    it("Fflonk exportSolidityCallData output verifies on-chain", async () => {
+        expect(await fflonkVerify(
+            path.join("../test", "circuit2", "circuit.r1cs"),
+            path.join("../test", "circuit2", "witness.wtns"),
+            { exportedCallData: true }
         )).to.be.equal(true);
     });
 
@@ -239,6 +255,7 @@ describe("Smart contracts test suite", function () {
         return await verifierContract.verifyProof(proofA, proofB, proofC, pi_with_alias);
     }
 
+    // With options.exportedCallData, the arguments are taken exactly as the CLI would emit them.
     // With options.aliased, the first public input is replaced by an alias of it (see verifyAliased).
     // With options.aliasedInput, the proof is built by a prover that is not honest and that
     // public input is its value plus the order of the scalar field. It must not be accepted.
@@ -294,6 +311,13 @@ describe("Smart contracts test suite", function () {
             ];
 
         if (options.aliased) return await verifyAliased(proof, publicInputs);
+
+        if (options.exportedCallData) {
+            const callData = await snarkjs.plonk.exportSolidityCallData(proofJson, publicInputs);
+            const [exportedProof, exportedInputs] = parseCallData(callData);
+
+            return await verifierContract.verifyProof(exportedProof, exportedInputs);
+        }
 
         return await verifierContract.verifyProof(proof, publicInputs);
     };
@@ -352,8 +376,24 @@ describe("Smart contracts test suite", function () {
 
         if (options.aliased) return await verifyAliased(proof, publicInputs);
 
+        if (options.exportedCallData) {
+            const callData = await snarkjs.fflonk.exportSolidityCallData(publicInputs, proofJson);
+            const [exportedProof, exportedInputs] = parseCallData(callData);
+
+            return await verifierContract.verifyProof(exportedProof, exportedInputs);
+        }
+
         return await verifierContract.verifyProof(proof, options.publicInputs || publicInputs);
     };
+
+    // The arguments of verifyProof from the output of an exporter of calldata. The exporters of plonk
+    // and fflonk do not write JSON: plonk has no comma between the two arrays and fflonk does not
+    // quote the numbers.
+    function parseCallData(callData) {
+        const json = callData.replace(/"/g, "").replace(/0x[0-9a-fA-F]+/g, "\"$&\"").replace(/\]\s*\[/g, "],[");
+
+        return JSON.parse(`[${json}]`);
+    }
 
     // Verifies the proof replacing the first public input by an alias of it (the same value modulo r).
     // A proof made by the prover of snarkjs is never valid for the alias, because the challenges are

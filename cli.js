@@ -243,26 +243,33 @@ const commands = [
     },
     {
         cmd: "zkey export solidityverifier [circuit_final.zkey] [verifier.sol]",
-        description: "Creates a verifier in solidity. Expects _pB in EIP-197 order; see soliditycalldata",
-        longDescription: "Creates a verifier in solidity.\n\n" +
-            "The generated contract's verifyProof expects the proof's B component\n" +
-            "in EIP-197 order ([x_im, x_re, y_im, y_re]) -- the reverse of\n" +
-            "proof.json's; see the note above the contract's `// B` block.  Use\n" +
-            "'zkey export soliditycalldata' to produce arguments in that order.",
+        description: "Creates a verifier in solidity",
+        longDescription: "Creates a verifier in solidity, for the protocol and the curve of the zkey.\n\n" +
+            "verifyProof does not take the points as they are in proof.json. Use\n" +
+            "'zkey export soliditycalldata' to produce its arguments.\n\n" +
+            "The Groth16 verifier for bn128 expects the proof's B component in\n" +
+            "EIP-197 order ([x_im, x_re, y_im, y_re]) -- the reverse of\n" +
+            "proof.json's; see the note above the contract's `// B` block.\n\n" +
+            "The verifiers for bls12381 take every coordinate in two words, as\n" +
+            "EIP-2537 does, and the coordinates of B in the order of proof.json.",
         alias: ["zkesv", "generateverifier -vk|verificationkey -v|verifier"],
         action: zkeyExportSolidityVerifier
     },
     {
         cmd: "zkey export soliditycalldata [public.json] [proof.json]",
-        description: "Generates call parameters ready to be called (proof's B already in EIP-197 order)",
+        description: "Generates call parameters ready to be called.",
         longDescription: "Generates call parameters ready to be called.\n\n" +
-            "The proof's B component is emitted in EIP-197 order\n" +
-            "([x_im, x_re, y_im, y_re]), which is the reverse of proof.json's and\n" +
-            "is what the exported verifier expects -- so this output can be\n" +
-            "passed to verifyProof directly.  Building the call by hand from\n" +
-            "proof.json without swapping each G2 coordinate pair yields an\n" +
-            "off-curve point, and verifyProof then returns false for a proof\n" +
-            "that verifies fine off-chain.",
+            "The parameters are written as the verifier of the protocol and the\n" +
+            "curve of the proof takes them, so this output can be passed to\n" +
+            "verifyProof directly.\n\n" +
+            "For Groth16 on bn128, the proof's B component is emitted in EIP-197\n" +
+            "order ([x_im, x_re, y_im, y_re]), which is the reverse of\n" +
+            "proof.json's. Building the call by hand from proof.json without\n" +
+            "swapping each G2 coordinate pair yields an off-curve point, and\n" +
+            "verifyProof then returns false for a proof that verifies fine\n" +
+            "off-chain.\n\n" +
+            "For bls12381, every coordinate is written in two words, as EIP-2537\n" +
+            "takes it, and the coordinates of B keep the order of proof.json.",
         alias: ["zkesc", "generatecall -pub|public -p|proof"],
         action: zkeyExportSolidityCalldata
     },

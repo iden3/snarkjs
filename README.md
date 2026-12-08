@@ -688,11 +688,14 @@ await wtnsCalculate(input, wasmFile, wtns, {memorySize: 0});
 
 ### G2 point ordering in the Solidity verifier
 
-The exported Groth16 verifier expects the proof's `B` component in EIP-197
+The exported Groth16 verifier for `bn128` expects the proof's `B` component in EIP-197
 order, which is the reverse of `proof.json`'s. `zkey export soliditycalldata`
 performs that swap for you, so its output can be passed to `verifyProof`
 directly. If you build the call by hand, see the note in the generated
 verifier above its `// B` block.
+
+The verifiers for `bls12381` follow EIP-2537 instead: the coordinates of `B` keep the
+order of `proof.json`. See [Verifiers for the BLS12-381 curve](#verifiers-for-the-bls12-381-curve).
 
 ## Further resources
 - [Announcing the Perpetual Powers of Tau Ceremony to benefit all zk-SNARK projects](https://medium.com/coinmonks/announcing-the-perpetual-powers-of-tau-ceremony-to-benefit-all-zk-snark-projects-c3da86af8377)
