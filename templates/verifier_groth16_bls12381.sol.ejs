@@ -94,7 +94,7 @@ contract Groth16Verifier {
 
     uint32 constant pLastMem = <%= 1536 + _msmSize %>;
 
-    function verifyProof(uint256[4] calldata _pA, uint256[8] calldata _pB, uint256[4] calldata _pC, uint256[<%= Math.max(nPublic, 1) %>] calldata _pubSignals) public view returns (bool) {
+    function verifyProof(uint256[4] calldata _pA, uint256[8] calldata _pB, uint256[4] calldata _pC, uint256[<%= Math.max(nPublic, 1) %>] calldata _pubSignals) external view returns (bool) {
         assembly {
             function checkField(v) {
                 if iszero(lt(v, r)) {

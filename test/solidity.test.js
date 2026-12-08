@@ -51,6 +51,20 @@ describe("Solidity verifier templates and calldata", function () {
                 }
             }
         });
+
+        it("declares verifyProof as external in every template", async () => {
+            // verifyProof returns with the return opcode, that ends the call. If a contract could
+            // call it as an internal function, the code after the call would never run.
+            for (const protocol of ["groth16", "plonk", "fflonk"]) {
+                for (const curve of ["bn128", "bls12381"]) {
+                    const template = fs.readFileSync(path.join("templates", `verifier_${protocol}_${curve}.sol.ejs`), "utf8");
+                    const declarations = template.match(/function verifyProof\(.*\).*\{/g);
+
+                    assert.equal(declarations.length, 1, `${protocol} ${curve}`);
+                    assert.match(declarations[0], /\) external view returns \(bool\) \{$/, `${protocol} ${curve}`);
+                }
+            }
+        });
     });
 
     describe("bn128 calldata", function () {

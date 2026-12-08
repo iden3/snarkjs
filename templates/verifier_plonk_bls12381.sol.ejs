@@ -179,7 +179,7 @@ contract PlonkVerifier {
 
     uint16 constant lastMem = <%= _lastMem %>;
 
-    function verifyProof(uint256[42] calldata _proof, uint256[<%= Math.max(nPublic, 1) %>] calldata _pubSignals) public view returns (bool) {
+    function verifyProof(uint256[42] calldata _proof, uint256[<%= Math.max(nPublic, 1) %>] calldata _pubSignals) external view returns (bool) {
         assembly {
             /////////
             // Computes the inverse using the extended euclidean algorithm

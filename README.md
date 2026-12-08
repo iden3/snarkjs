@@ -530,6 +530,8 @@ Finally, we export the verifier as a Solidity smart contract so that we can publ
 
 The verifier is generated from a template that depends on the protocol (`groth16`, `plonk` or `fflonk`) and on the curve of the zkey (`bn128` or `bls12381`). The right one is selected automatically. The templates are in the [templates](templates) directory and are named `verifier_<protocol>_<curve>.sol.ejs`.
 
+`verifyProof` is an `external` function. When it returns, it ends the call that it runs in, so it can not be used as an internal function: a contract that verifies proofs must call the deployed verifier, or `this.verifyProof` if it inherits from it.
+
 #### Verifiers for the BLS12-381 curve
 
 The verifiers for `bls12381` use the precompiled contracts of [EIP-2537](https://eips.ethereum.org/EIPS/eip-2537), so they only work in chains that have them (Ethereum since the Pectra upgrade). In a chain without those precompiled contracts the verifier rejects every proof.
