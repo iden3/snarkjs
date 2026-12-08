@@ -1,6 +1,9 @@
+/* global BigInt */
 import { computeW3, getOmegaCubicRoot } from "../src/fflonk_setup.js";
 import { getCurveFromName } from "../src/curves.js";
+import * as snarkjs from "../main.js";
 import assert from "assert";
+import path from "path";
 
 // Roots of unity that fflonk setup stores in the zkey, besides the ones of the domain
 describe("Fflonk roots of unity", function () {
@@ -58,4 +61,20 @@ describe("Fflonk roots of unity", function () {
             }
         });
     }
+
+    it("the verifier rejects a key whose wr is not a cube root of w", async () => {
+        const zkey = { type: "mem" };
+        await snarkjs.fflonk.setup(path.join("test", "circuit2", "circuit.r1cs"), path.join("test", "plonk_circuit", "powersOfTau15_final.ptau"), zkey);
+        const { proof, publicSignals } = await snarkjs.fflonk.prove(zkey, path.join("test", "circuit2", "witness.wtns"));
+        const vKey = await snarkjs.zKey.exportVerificationKey(zkey);
+
+        assert.equal(await snarkjs.fflonk.verify(vKey, publicSignals, proof), true);
+
+        const errors = [];
+        const logger = { error: (msg) => errors.push(msg), info: () => {}, debug: () => {}, warn: () => {} };
+        const modified = { ...vKey, wr: (BigInt(vKey.wr) + 1n).toString() };
+
+        assert.equal(await snarkjs.fflonk.verify(modified, publicSignals, proof, logger), false);
+        assert.deepEqual(errors, ["Invalid verification key: wr^3 does not equal w"]);
+    });
 });

@@ -37,7 +37,12 @@ export default async function fflonkVerify(_vk_verifier, _publicSignals, _proof,
 
     const vk = fromObjectVk(curve, _vk_verifier);
 
-    // TODO ??? Compute wr^3 and check if it matches with w
+    // The roots of the key must be consistent: wr is a cube root of w
+    const wr3 = curve.Fr.mul(curve.Fr.square(vk.wr), vk.wr);
+    if (!curve.Fr.eq(wr3, vk.w)) {
+        if (logger) logger.error("Invalid verification key: wr^3 does not equal w");
+        return false;
+    }
 
     // STEP 1 - Validate that all polynomial commitments ∈ G_1
     // The proof is checked as it is received, before its values are converted
