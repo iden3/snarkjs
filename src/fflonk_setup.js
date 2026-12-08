@@ -20,7 +20,7 @@
 import {readR1csFd} from "r1csfile";
 import * as utils from "./powersoftau_utils.js";
 import {createBinFile, endWriteSection, readBinFile, startWriteSection, writeBigInt,} from "@iden3/binfileutils";
-import {log2} from "./misc.js";
+import {log2, assertCompleteBinFile} from "./misc.js";
 import {BigBuffer, Scalar} from "ffjavascript";
 import BigArray from "./bigarray.js";
 import {
@@ -63,6 +63,9 @@ export default async function fflonkSetup(r1csFilename, ptauFilename, zkeyFilena
 
     // Read PTau file
     if (logger) logger.info("> Reading PTau file");
+    // The powers of tau are read by position: a file that is not complete can not be used
+    await assertCompleteBinFile(ptauFilename);
+
     const {fd: fdPTau, sections: pTauSections} = await readBinFile(ptauFilename, "ptau", 1, 1 << 22, 1 << 24);
     if (!pTauSections[12]) {
         throw new Error("Powers of Tau is not well prepared. Section 12 missing.");

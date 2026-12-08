@@ -29,7 +29,7 @@ import {
     startWriteSection,
     endWriteSection,
 } from "@iden3/binfileutils";
-import { log2  } from "./misc.js";
+import { log2, assertCompleteBinFile } from "./misc.js";
 import { Scalar, BigBuffer } from "ffjavascript";
 import BigArray from "./bigarray.js";
 
@@ -37,6 +37,9 @@ import BigArray from "./bigarray.js";
 export default async function plonkSetup(r1csName, ptauName, zkeyName, logger) {
 
     if (globalThis.gc) {globalThis.gc();}
+
+    // The powers of tau are read by position: a file that is not complete can not be used
+    await assertCompleteBinFile(ptauName);
 
     const {fd: fdPTau, sections: sectionsPTau} = await readBinFile(ptauName, "ptau", 1, 1<<22, 1<<24);
     const {curve, power} = await utils.readPTauHeader(fdPTau, sectionsPTau);

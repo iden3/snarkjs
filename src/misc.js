@@ -24,6 +24,7 @@ import readline from "readline";
 import { ChaCha } from "ffjavascript";
 import crypto from "crypto";
 import fs from "fs";
+import * as fastFile from "fastfile";
 
 const _revTable = [];
 for (let i=0; i<256; i++) {
@@ -271,6 +272,38 @@ export function stringifyBigIntsWithField(Fr, o) {
         return o.toString(10);
     } else {
         return o;
+    }
+}
+
+/*
+    Checks that a binary file (ptau, zkey, r1cs, wtns) has all the sections that it declares.
+
+    A file that is not complete, for example because its download was cut, makes a command read out
+    of the file, and in a file of the file system that read never ends. This function reads only what
+    the file has, and throws an error if a section is not complete.
+*/
+export async function assertCompleteBinFile(fileName) {
+    // In the browser a file name is an URL: the file would be downloaded twice, and it is read from
+    // memory, where a read out of the file is an error
+    if (process.browser && (typeof fileName === "string")) return;
+
+    const fd = await fastFile.readExisting(fileName);
+    try {
+        const notComplete = () => new Error(`${typeof fileName === "string" ? fileName : "File"}: The file is not complete. It is smaller than its sections`);
+
+        // The type (4 bytes), the version (4 bytes) and the number of sections (4 bytes)
+        if (fd.totalSize < 12) throw notComplete();
+        const nSections = await fd.readULE32(8);
+
+        // Every section has its id (4 bytes), its size (8 bytes) and its content
+        let pos = 12;
+        for (let i=0; i<nSections; i++) {
+            if (pos + 12 > fd.totalSize) throw notComplete();
+            pos += 12 + await fd.readULE64(pos + 4);
+            if (pos > fd.totalSize) throw notComplete();
+        }
+    } finally {
+        await fd.close();
     }
 }
 
