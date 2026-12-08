@@ -2,6 +2,8 @@ import assert from "assert";
 import fs from "fs";
 import path from "path";
 
+import * as binFileUtils from "@iden3/binfileutils";
+
 import * as snarkjs from "../main.js";
 import { getCurveFromName } from "../src/curves.js";
 
@@ -120,5 +122,57 @@ describe("Groth16 zkey without phase 2 contributions", function () {
 
         const curve = await getCurveFromName("bn128");
         await curve.terminate();
+    });
+});
+
+// The proof is blinded with multiples of delta, so delta can not be the point at infinity
+describe("Groth16 zkey with delta in the point at infinity", function () {
+    this.timeout(1000000000);
+
+    const ptau = path.join("test", "plonk_circuit", "powersOfTau15_final.ptau");
+    const r1cs = path.join("test", "circuit2", "circuit.r1cs");
+    const wtns = path.join("test", "circuit2", "witness.wtns");
+    const zkey = { type: "mem" };
+    let curve;
+    let posDelta1;
+    let sG1;
+    let sG2;
+
+    before(async () => {
+        curve = await getCurveFromName("bn128");
+        sG1 = curve.G1.F.n8*2;
+        sG2 = curve.G2.F.n8*2;
+
+        const zkey0 = { type: "mem" };
+        await snarkjs.zKey.newZKey(r1cs, ptau, zkey0);
+        await snarkjs.zKey.contribute(zkey0, zkey, "Test", "Entropy");
+
+        // Groth16 header: n8q, q, n8r, r, nVars, nPublic, domainSize, alpha1, beta1, beta2, gamma2, delta1, delta2
+        const { fd, sections } = await binFileUtils.readBinFile(zkey, "zkey", 2);
+        await fd.close();
+        posDelta1 = sections[2][0].p + 4 + curve.F1.n8 + 4 + curve.Fr.n8 + 3*4 + 2*sG1 + 2*sG2;
+    });
+
+    after(async () => {
+        await curve.terminate();
+    });
+
+    it("makes a proof with a valid zkey", async () => {
+        const { proof } = await snarkjs.groth16.prove(zkey, wtns);
+        assert.equal(proof.protocol, "groth16");
+    });
+
+    it("does not make a proof if delta1 is the point at infinity", async () => {
+        const modified = { type: "mem", data: zkey.data.slice() };
+        modified.data.fill(0, posDelta1, posDelta1 + sG1);
+
+        await assert.rejects(snarkjs.groth16.prove(modified, wtns), /vk_delta_1 or vk_delta_2 is the point at infinity/);
+    });
+
+    it("does not make a proof if delta2 is the point at infinity", async () => {
+        const modified = { type: "mem", data: zkey.data.slice() };
+        modified.data.fill(0, posDelta1 + sG1, posDelta1 + sG1 + sG2);
+
+        await assert.rejects(snarkjs.groth16.prove(modified, wtns), /vk_delta_1 or vk_delta_2 is the point at infinity/);
     });
 });

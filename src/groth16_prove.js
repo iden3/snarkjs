@@ -58,6 +58,12 @@ async function prove(opened, zkeyFileName, witnessFileName, logger, options) {
     const G1 = curve.G1;
     const G2 = curve.G2;
 
+    // The proof is blinded with multiples of delta. If delta is the point at infinity the blinding has
+    // no effect and the proof reveals information about the witness.
+    if (G1.isZero(zkey.vk_delta_1) || G2.isZero(zkey.vk_delta_2)) {
+        throw new Error("vk_delta_1 or vk_delta_2 is the point at infinity. This zkey is not valid: a proof made with it would not hide the witness.");
+    }
+
     const power = log2(zkey.domainSize);
 
     if (logger) logger.debug("Reading Wtns");
