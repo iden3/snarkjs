@@ -1,4 +1,3 @@
-/* global BigInt */
 import hardhat from "hardhat";
 
 // True when the Hardhat network has the EIP-2537 precompiles (Prague onwards).

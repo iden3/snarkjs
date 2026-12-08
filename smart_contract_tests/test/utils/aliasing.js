@@ -1,4 +1,3 @@
-/* global BigInt */
 import * as snarkjs from "snarkjs";
 
 // Builds a proof with a prover that is not honest. To compute the challenges, the public

@@ -1,4 +1,3 @@
-/* global BigInt */
 import { expect } from "chai";
 
 import path from "path";

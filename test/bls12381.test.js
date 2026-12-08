@@ -1,4 +1,3 @@
-/* global BigInt */
 import * as snarkjs from "../main.js";
 import { getCurveFromName } from "../src/curves.js";
 import path from "path";

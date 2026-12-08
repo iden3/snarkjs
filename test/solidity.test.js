@@ -1,4 +1,3 @@
-/* global BigInt */
 import { selectVerifierTemplate, word, fpWords, g1Words, g2Words, publicSignalsWords, wordsToArray } from "../src/solidity_utils.js";
 import groth16ExportSolidityCallData from "../src/groth16_exportsoliditycalldata.js";
 import plonkExportSolidityCallData from "../src/plonk_exportsoliditycalldata.js";

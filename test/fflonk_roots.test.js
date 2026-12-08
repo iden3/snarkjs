@@ -1,4 +1,3 @@
-/* global BigInt */
 import { computeW3, getOmegaCubicRoot } from "../src/fflonk_setup.js";
 import { getCurveFromName } from "../src/curves.js";
 import * as snarkjs from "../main.js";

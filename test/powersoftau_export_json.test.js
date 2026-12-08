@@ -1,4 +1,3 @@
-/* global BigInt */
 import assert from "assert";
 
 import * as snarkjs from "../main.js";
