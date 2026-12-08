@@ -80,9 +80,9 @@ export default async function wtnsCheck(r1csFilename, wtnsFilename, logger) {
         }
 
         //Read the three linear combinations of the constraint where A * B - C = 0
-        const lcA = readLC();
-        const lcB = readLC();
-        const lcC = readLC();
+        const lcA = readLC(i);
+        const lcB = readLC(i);
+        const lcC = readLC(i);
 
         // Evaluate the linear combinations
         const evalA = EvaluateLinearCombination(lcA);
@@ -125,7 +125,7 @@ export default async function wtnsCheck(r1csFilename, wtnsFilename, logger) {
         return res;
     }
 
-    function readLC() {
+    function readLC(c) {
         const lc = {};
 
         const buffUL32 = bR1cs.slice(bR1csPos, bR1csPos + 4);
@@ -139,6 +139,13 @@ export default async function wtnsCheck(r1csFilename, wtnsFilename, logger) {
         for (let i = 0; i < nIdx; i++) {
             const idx = buffV.getUint32(i * (4 + r1cs.n8), true);
             const val = r1cs.F.fromRprLE(buff, i * (4 + r1cs.n8) + 4);
+            // A signal repeated in a linear combination is not read in the same way by all the tools
+            if (idx >= r1cs.nVars) {
+                throw new Error(`r1cs file is not valid. Signal ${idx} of constraint ${c} is out of range`);
+            }
+            if (typeof lc[idx] !== "undefined") {
+                throw new Error(`r1cs file is not valid. Signal ${idx} is repeated in a linear combination of constraint ${c}`);
+            }
             lc[idx] = val;
         }
         return lc;
