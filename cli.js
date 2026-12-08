@@ -98,7 +98,7 @@ const commands = [
     {
         cmd: "powersoftau prepare phase2 <powersoftau.ptau> <new_powersoftau.ptau>",
         description: "Prepares phase 2. ",
-        longDescription: " This process calculates the evaluation of the Lagrange polinomials at tau for alpha*tau and beta tau",
+        longDescription: " This process calculates the evaluation of the Lagrange polynomials at tau for alpha*tau and beta tau",
         alias: ["pt2"],
         options: "-verbose|v",
         action: powersOfTauPreparePhase2
@@ -106,7 +106,7 @@ const commands = [
     {
         cmd: "powersoftau convert <old_powersoftau.ptau> <new_powersoftau.ptau>",
         description: "Convert ptau",
-        longDescription: " This process calculates the evaluation of the Lagrange polinomials at tau for alpha*tau and beta tau",
+        longDescription: " This process calculates the evaluation of the Lagrange polynomials at tau for alpha*tau and beta tau",
         alias: ["ptcv"],
         options: "-verbose|v",
         action: powersOfTauConvert
@@ -168,7 +168,7 @@ const commands = [
         action: wtnsDebug
     },
     {
-        cmd: "wtns export json [witness.wtns] [witnes.json]",
+        cmd: "wtns export json [witness.wtns] [witness.json]",
         description: "Export a witness to a JSON file",
         options: "-verbose|v",
         alias: ["wej"],
