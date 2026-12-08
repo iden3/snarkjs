@@ -58,4 +58,15 @@ describe("Open files", function () {
 
         assert.equal(openFiles(), before);
     });
+
+    it("groth16 prove closes its files when it makes the proof and when it can not", async () => {
+        const before = openFiles();
+
+        await snarkjs.groth16.prove(zkeyContributed, path.join("test", "groth16", "witness.wtns"));
+        assert.equal(openFiles(), before);
+
+        // The witness of another circuit
+        await assert.rejects(snarkjs.groth16.prove(zkeyContributed, path.join("test", "circuit2", "witness.wtns")), /Invalid witness length/);
+        assert.equal(openFiles(), before);
+    });
 });

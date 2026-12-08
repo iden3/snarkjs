@@ -21,16 +21,23 @@ import * as binFileUtils from "@iden3/binfileutils";
 import * as zkeyUtils from "./zkey_utils.js";
 import * as wtnsUtils from "./wtns_utils.js";
 import { getCurveFromQ as getCurve } from "./curves.js";
-import { log2 } from "./misc.js";
+import { log2, closeFilesWhenDone } from "./misc.js";
 import { Scalar, utils, BigBuffer } from "ffjavascript";
 const {stringifyBigInts} = utils;
 
 export default async function groth16Prove(zkeyFileName, witnessFileName, logger, options) {
+    // The files are closed also when the proof can not be made
+    return await closeFilesWhenDone((opened) => prove(opened, zkeyFileName, witnessFileName, logger, options));
+}
+
+async function prove(opened, zkeyFileName, witnessFileName, logger, options) {
     const {fd: fdWtns, sections: sectionsWtns} = await binFileUtils.readBinFile(witnessFileName, "wtns", 2, 1<<25, 1<<23);
+    opened(fdWtns);
 
     const wtns = await wtnsUtils.readHeader(fdWtns, sectionsWtns);
 
     const {fd: fdZKey, sections: sectionsZKey} = await binFileUtils.readBinFile(zkeyFileName, "zkey", 2, 1<<25, 1<<23);
+    opened(fdZKey);
 
     const zkey = await zkeyUtils.readHeader(fdZKey, sectionsZKey, undefined, options);
 
