@@ -665,7 +665,7 @@ contract FflonkVerifier {
                 t2 := mulmod(t2, mload(add(pMem, pZhInv)), q)
 
                 // Compute T1(xi)
-                t1 := sub(z, 1)
+                t1 := addmod(z, sub(q, 1), q)
                 t1 := mulmod(t1, mload(add(pMem, pEval_l1)) ,q)
                 t1 := mulmod(t1, mload(add(pMem, pZhInv)) ,q)
 
