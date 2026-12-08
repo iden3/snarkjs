@@ -44,6 +44,11 @@ import { hashPubKey } from "./zkey_utils.js";
 import { hashToG2 as hashToG2 } from "./keypair.js";
 
 export default async function bellmanContribute(curve, challengeFilename, responseFileName, entropy, logger) {
+    // If the contribution fails, the files are closed and the response file is removed
+    return await misc.cleanFilesOnError((files) => applyContribution(files, curve, challengeFilename, responseFileName, entropy, logger));
+}
+
+async function applyContribution(files, curve, challengeFilename, responseFileName, entropy, logger) {
     const rng = await misc.getRandomRng(entropy);
 
     const delta = curve.Fr.fromRng(rng);
@@ -52,8 +57,8 @@ export default async function bellmanContribute(curve, challengeFilename, respon
     const sG1 = curve.G1.F.n8*2;
     const sG2 = curve.G2.F.n8*2;
 
-    const fdFrom = await fastFile.readExisting(challengeFilename);
-    const fdTo = await fastFile.createOverride(responseFileName);
+    const fdFrom = files.input(await fastFile.readExisting(challengeFilename));
+    const fdTo = files.output(await fastFile.createOverride(responseFileName));
 
 
     await copy(sG1); // alpha1

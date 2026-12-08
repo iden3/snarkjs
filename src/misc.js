@@ -23,6 +23,7 @@ import { u32 } from "@noble/hashes/utils";
 import readline from "readline";
 import { ChaCha } from "ffjavascript";
 import crypto from "crypto";
+import fs from "fs";
 
 const _revTable = [];
 for (let i=0; i<256; i++) {
@@ -270,5 +271,68 @@ export function stringifyBigIntsWithField(Fr, o) {
         return o.toString(10);
     } else {
         return o;
+    }
+}
+
+/*
+    Runs fn and, if it fails, closes the files that fn has open and removes the ones that it created,
+    so that a partial output is not left behind. The error of fn is thrown again.
+
+    fn receives an object to register its files. Both functions return the same fd:
+        files.input(fd):  A file that fn reads. It is closed.
+        files.output(fd): A file that fn creates. It is closed and removed.
+
+    Only the registered files are touched: a file that fn did not get to create is not removed.
+
+    The files must be closed because Node.js throws an uncaught error when the garbage collector finds
+    a file that was left open (Node.js 26 does. Node.js 24 only warns).
+*/
+export async function cleanFilesOnError(fn) {
+    const inputs = [];
+    const outputs = [];
+    const files = {
+        input: (fd) => {
+            inputs.push(fd);
+            return fd;
+        },
+        output: (fd) => {
+            outputs.push(fd);
+            return fd;
+        },
+    };
+    try {
+        return await fn(files);
+    } catch (err) {
+        for (let i=0; i<inputs.length; i++) {
+            await closeFile(inputs[i]);
+        }
+        for (let i=0; i<outputs.length; i++) {
+            await discardFile(outputs[i]);
+        }
+        throw err;
+    }
+}
+
+// Closes a file. It does not throw: the error to report is the one that caused the cleaning.
+async function closeFile(fd) {
+    try {
+        await fd.close();
+    } catch (err) {
+        // The file is already closed
+    }
+}
+
+// Closes a file and removes it. It does not throw either.
+async function discardFile(fd) {
+    try {
+        await fd.discard();
+    } catch (err) {
+        // The file can not be closed (it is already closed or a write failed), but it can still be removed.
+        // Only the files of the file system have a name. In the browser there is no file system.
+        try {
+            if (fd.fileName && fs.promises) await fs.promises.unlink(fd.fileName);
+        } catch (err2) {
+            // Nothing else can be done
+        }
     }
 }

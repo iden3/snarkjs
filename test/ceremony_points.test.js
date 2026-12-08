@@ -1,11 +1,15 @@
 import assert from "assert";
+import fs from "fs";
+import os from "os";
 import path from "path";
 import * as binFileUtils from "@iden3/binfileutils";
+import * as fastFile from "fastfile";
 import { Scalar } from "ffjavascript";
 
 import * as snarkjs from "../main.js";
 import { getCurveFromName } from "../src/curves.js";
 import { assertValidPoints, assertCanonicalUncompressedPoints } from "../src/mpc_applykey.js";
+import { cleanFilesOnError } from "../src/misc.js";
 
 // Buffer with the affine points G, 2G, ..., nG (little endian montgomery)
 function buildValidPoints(G, n) {
@@ -186,6 +190,89 @@ describe("Ceremony points validation", function () {
         });
     }
 
+    describe("cleanFilesOnError", () => {
+        let dir;
+
+        before( () => {
+            dir = fs.mkdtempSync(path.join(os.tmpdir(), "snarkjs-test-"));
+        });
+        after( () => {
+            fs.rmSync(dir, {recursive: true, force: true});
+        });
+
+        it ("should keep the files and return the result when there is no error", async () => {
+            const fileName = path.join(dir, "ok.bin");
+
+            const res = await cleanFilesOnError( async (files) => {
+                const fd = files.output(await fastFile.createOverride(fileName));
+                await fd.write(new Uint8Array(10));
+                await fd.close();
+                return 5;
+            });
+
+            assert.equal(res, 5);
+            assert.equal(fs.statSync(fileName).size, 10);
+        });
+
+        it ("should remove the files that were created and throw the same error", async () => {
+            const fileNames = [path.join(dir, "open.bin"), path.join(dir, "closed.bin")];
+            const error = new Error("It fails");
+
+            await assert.rejects(cleanFilesOnError( async (files) => {
+                const fdOpen = files.output(await fastFile.createOverride(fileNames[0]));
+                await fdOpen.write(new Uint8Array(10));
+                // A file that is already closed can not be closed again, but it is removed too
+                const fdClosed = files.output(await fastFile.createOverride(fileNames[1]));
+                await fdClosed.write(new Uint8Array(10));
+                await fdClosed.close();
+                throw error;
+            }), (err) => err === error);
+
+            assert.equal(fs.existsSync(fileNames[0]), false);
+            assert.equal(fs.existsSync(fileNames[1]), false);
+        });
+
+        it ("should close the files that were read, without removing them", async () => {
+            const fileName = path.join(dir, "input.bin");
+            fs.writeFileSync(fileName, "Not touched");
+            const error = new Error("It fails");
+            let fd;
+
+            await assert.rejects(cleanFilesOnError( async (files) => {
+                fd = files.input(await fastFile.readExisting(fileName));
+                await fd.read(3);
+                throw error;
+            }), (err) => err === error);
+
+            // The file is closed, so it can not be closed again
+            assert.throws(() => fd.close(), /Closing the file twice/);
+            assert.equal(fs.readFileSync(fileName, "utf8"), "Not touched");
+        });
+
+        it ("should not remove a file that was not registered", async () => {
+            const fileName = path.join(dir, "existing.bin");
+            fs.writeFileSync(fileName, "Not touched");
+
+            await assert.rejects(cleanFilesOnError( async () => {
+                throw new Error("It fails before creating the file");
+            }), /It fails before creating the file/);
+
+            assert.equal(fs.readFileSync(fileName, "utf8"), "Not touched");
+        });
+
+        it ("should throw the same error when the files are in memory", async () => {
+            const error = new Error("It fails");
+
+            await assert.rejects(cleanFilesOnError( async (files) => {
+                const fdIn = files.input(await fastFile.readExisting({type: "mem", data: new Uint8Array(10)}));
+                await fdIn.read(3);
+                const fdOut = files.output(await fastFile.createOverride({type: "mem"}));
+                await fdOut.write(new Uint8Array(10));
+                throw error;
+            }), (err) => err === error);
+        });
+    });
+
     describe("Contributions to a file with points that are not valid", () => {
         let curve;
         let sG1;
@@ -311,5 +398,103 @@ describe("Ceremony points validation", function () {
                 await assert.rejects(snarkjs.zKey.bellmanContribute(curve, modified, {type: "mem"}, "Entropy1"), new RegExp(`${pointName}: Point 0 is not valid. It has a non canonical coordinate`));
             });
         }
+
+        // A contribution that fails must not leave the file that it was writing
+        describe("Output file", () => {
+            let dir;
+            let nFiles = 0;
+
+            const newFileName = () => path.join(dir, `output${nFiles++}.bin`);
+
+            // Each command with a file that is not valid in a point that comes after others that are written
+            const commands = {
+                "powersoftau contribute": {
+                    run: (input, output) => snarkjs.powersOfTau.contribute(input, output, "C1", "Entropy1"),
+                    valid: () => ptau,
+                    notValid: async () => {
+                        const sections = await getSections(ptau, "ptau", 1);
+                        const modified = cloneMemFile(ptau);
+                        corruptPoint(modified.data, sections[3][0].p + 5*sG2, sG2/2);
+                        return modified;
+                    },
+                    error: /tauG2: Point 5 is not valid/,
+                },
+                "powersoftau challenge contribute": {
+                    run: (input, output) => snarkjs.powersOfTau.challengeContribute(curve, input, output, "Entropy1"),
+                    valid: () => ptauChallenge,
+                    notValid: async () => {
+                        const modified = cloneMemFile(ptauChallenge);
+                        // A hash of 64 bytes, the 2^4*2-1 points of tauG1 and the points of tauG2
+                        addModulusBE(curve, modified.data, 64 + 31*sG1 + 5*sG2 + sG2/2);
+                        return modified;
+                    },
+                    error: /tauG2: Point 5 is not valid. It has a non canonical coordinate/,
+                },
+                "zkey contribute": {
+                    run: (input, output) => snarkjs.zKey.contribute(input, output, "C1", "Entropy1"),
+                    valid: () => zkey,
+                    notValid: async () => {
+                        const sections = await getSections(zkey, "zkey", 2);
+                        const modified = cloneMemFile(zkey);
+                        corruptPoint(modified.data, sections[9][0].p + 3*sG1, sG1/2);
+                        return modified;
+                    },
+                    error: /H Section: Point 3 is not valid/,
+                },
+                "zkey bellman contribute": {
+                    run: (input, output) => snarkjs.zKey.bellmanContribute(curve, input, output, "Entropy1"),
+                    valid: () => bellmanChallenge,
+                    notValid: async () => {
+                        const modified = cloneMemFile(bellmanChallenge);
+                        const posNIC = 3*sG1 + 3*sG2;
+                        const nIC = new DataView(modified.data.buffer, modified.data.byteOffset).getUint32(posNIC, false);
+                        const posH = posNIC + 4 + nIC*sG1 + 4;
+                        corruptPoint(modified.data, posH + 3*sG1, sG1/2);
+                        return modified;
+                    },
+                    error: /H: Point 3 is not valid/,
+                },
+            };
+
+            before( () => {
+                dir = fs.mkdtempSync(path.join(os.tmpdir(), "snarkjs-test-"));
+            });
+            after( () => {
+                fs.rmSync(dir, {recursive: true, force: true});
+            });
+
+            for (const [name, command] of Object.entries(commands)) {
+                it (`${name} should write the file when the contribution is applied`, async () => {
+                    const fileName = newFileName();
+
+                    await command.run(command.valid(), fileName);
+
+                    assert(fs.statSync(fileName).size > 0);
+                });
+
+                it (`${name} should remove the file when the contribution fails`, async () => {
+                    const fileName = newFileName();
+
+                    await assert.rejects(command.run(await command.notValid(), fileName), command.error);
+
+                    assert.equal(fs.existsSync(fileName), false);
+                });
+            }
+
+            it ("zkey contribute should not touch an existing file when it fails before creating the new one", async () => {
+                const fileName = newFileName();
+                fs.writeFileSync(fileName, "Not touched");
+
+                // The delta points are checked before the new file is created
+                const sections = await getSections(zkey, "zkey", 2);
+                const modified = cloneMemFile(zkey);
+                const posDelta1 = sections[2][0].p + 4 + curve.F1.n8 + 4 + curve.Fr.n8 + 3*4 + 2*sG1 + 2*sG2;
+                corruptPoint(modified.data, posDelta1, sG1/2);
+
+                await assert.rejects(snarkjs.zKey.contribute(modified, fileName, "C1", "Entropy1"), /vk_delta_1: Point 0 is not valid/);
+
+                assert.equal(fs.readFileSync(fileName, "utf8"), "Not touched");
+            });
+        });
     });
 });

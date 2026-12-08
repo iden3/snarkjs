@@ -106,7 +106,7 @@ You'll be prompted to enter some random text to provide an extra source of entro
 
 `name` can be anything you want, and is just included for reference (it will be printed when you verify the file (step 5).
 
-Before it applies your contribution, `contribute` checks that all the points it updates are valid points of the curve, and stops if one is not. It does not verify the previous contributions, so if you did not create the input file yourself, verify it with `snarkjs powersoftau verify` (step 5) before you contribute to it.
+Before it applies your contribution, `contribute` checks that all the points it updates are valid points of the curve. If one is not, it stops and removes the new file. It does not verify the previous contributions, so if you did not create the input file yourself, verify it with `snarkjs powersoftau verify` (step 5) before you contribute to it.
 
 ### 3. Provide a second contribution
 ```sh

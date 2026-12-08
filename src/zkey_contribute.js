@@ -27,8 +27,14 @@ import { hashToG2 as hashToG2 } from "./keypair.js";
 import { applyKeyToSection, assertValidPoints } from "./mpc_applykey.js";
 
 export default async function phase2contribute(zkeyNameOld, zkeyNameNew, name, entropy, logger) {
+    // If the contribution fails, the files are closed and the new file is removed
+    return await misc.cleanFilesOnError((files) => applyContribution(files, zkeyNameOld, zkeyNameNew, name, entropy, logger));
+}
+
+async function applyContribution(files, zkeyNameOld, zkeyNameNew, name, entropy, logger) {
 
     const {fd: fdOld, sections: sections} = await binFileUtils.readBinFile(zkeyNameOld, "zkey", 2);
+    files.input(fdOld);
     const zkey = await zkeyUtils.readHeader(fdOld, sections);
     if (zkey.protocol != "groth16") {
         throw new Error("zkey file is not groth16");
@@ -42,7 +48,7 @@ export default async function phase2contribute(zkeyNameOld, zkeyNameNew, name, e
 
     const mpcParams = await zkeyUtils.readMPCParams(fdOld, curve, sections);
 
-    const fdNew = await binFileUtils.createBinFile(zkeyNameNew, "zkey", 1, 10);
+    const fdNew = files.output(await binFileUtils.createBinFile(zkeyNameNew, "zkey", 1, 10));
 
 
     const rng = await misc.getRandomRng(entropy);

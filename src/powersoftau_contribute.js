@@ -32,8 +32,14 @@ import * as misc from "./misc.js";
 import { assertValidPoints } from "./mpc_applykey.js";
 
 export default async function contribute(oldPtauFilename, newPTauFilename, name, entropy, logger) {
+    // If the contribution fails, the files are closed and the new file is removed
+    return await misc.cleanFilesOnError((files) => applyContribution(files, oldPtauFilename, newPTauFilename, name, entropy, logger));
+}
+
+async function applyContribution(files, oldPtauFilename, newPTauFilename, name, entropy, logger) {
 
     const {fd: fdOld, sections} = await binFileUtils.readBinFile(oldPtauFilename, "ptau", 1);
+    files.input(fdOld);
     const {curve, power, ceremonyPower} = await utils.readPTauHeader(fdOld, sections);
     if (power != ceremonyPower) {
         if (logger) logger.error("This file has been reduced. You cannot contribute into a reduced file.");
@@ -67,7 +73,7 @@ export default async function contribute(oldPtauFilename, newPTauFilename, name,
     const responseHasher = blake2b.create({ dkLen: 64 });
     responseHasher.update(lastChallengeHash);
 
-    const fdNew = await binFileUtils.createBinFile(newPTauFilename, "ptau", 1, 7);
+    const fdNew = files.output(await binFileUtils.createBinFile(newPTauFilename, "ptau", 1, 7));
     await utils.writePTauHeader(fdNew, curve, power);
 
     const startSections = [];
