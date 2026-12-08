@@ -868,6 +868,11 @@ contract FflonkVerifier {
             // Check proof data is well-formed
             checkProofData()
 
+            // Check public signals are in the field
+            <% for (let i=0; i<Math.max(nPublic, 1); i++) { %>
+            checkField(calldataload(add(pubSignals, <%= i * 32 %>)))
+            <% } %>
+
             // Compute the challenges: beta, gamma, xi, alpha and y ∈ F, h1w4/h2w3/h3w3 roots, xiN and zh(xi)
             computeChallenges(pMem, pubSignals)
 

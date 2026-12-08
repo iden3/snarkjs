@@ -737,6 +737,12 @@ contract PlonkVerifier {
             mstore(0x40, add(pMem, lastMem))
             
             checkProofData()
+
+            // Check public signals are in the field
+            <% for (let i=0; i<nPublic; i++) { %>
+            checkField(calldataload(add(_pubSignals, <%=i*32%>)))
+            <% } %>
+
             calculateChallenges(pMem, _pubSignals)
             calculateLagrange(pMem)
             calculatePI(pMem, _pubSignals)
