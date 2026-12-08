@@ -313,6 +313,26 @@ export async function cleanFilesOnError(fn) {
     }
 }
 
+/*
+    Runs fn and then closes the files that fn has open, also when fn returns early or fails.
+
+    fn receives a function to register each file that it opens: opened(fd) returns the same fd.
+    A file that fn closed itself is not a problem.
+*/
+export async function closeFilesWhenDone(fn) {
+    const fds = [];
+    try {
+        return await fn((fd) => {
+            fds.push(fd);
+            return fd;
+        });
+    } finally {
+        for (let i=0; i<fds.length; i++) {
+            await closeFile(fds[i]);
+        }
+    }
+}
+
 // Closes a file. It does not throw: the error to report is the one that caused the cleaning.
 async function closeFile(fd) {
     try {

@@ -30,9 +30,15 @@ import { Scalar, ChaCha, BigBuffer } from "ffjavascript";
 
 
 export default async function phase2verifyFromInit(initFileName, pTauFileName, zkeyFileName, logger) {
+    // The files are closed also when the verification stops because something does not match
+    return await misc.closeFilesWhenDone((opened) => verifyFromInit(opened, initFileName, pTauFileName, zkeyFileName, logger));
+}
+
+async function verifyFromInit(opened, initFileName, pTauFileName, zkeyFileName, logger) {
 
     let sr;
     const {fd, sections} = await binFileUtils.readBinFile(zkeyFileName, "zkey", 2);
+    opened(fd);
     const zkey = await zkeyUtils.readHeader(fd, sections, false);
     if (zkey.protocol != "groth16") {
         throw new Error("zkey file is not groth16");
@@ -99,6 +105,7 @@ export default async function phase2verifyFromInit(initFileName, pTauFileName, z
 
 
     const {fd: fdInit, sections: sectionsInit} = await binFileUtils.readBinFile(initFileName, "zkey", 2);
+    opened(fdInit);
     const zkeyInit = await zkeyUtils.readHeader(fdInit, sectionsInit, false);
 
     if (zkeyInit.protocol != "groth16") {
@@ -275,6 +282,7 @@ export default async function phase2verifyFromInit(initFileName, pTauFileName, z
         const sG = G.F.n8*2;
 
         const {fd: fdPTau, sections: sectionsPTau} = await binFileUtils.readBinFile(pTauFileName, "ptau", 1);
+        opened(fdPTau);
 
         let buff_r = new BigBuffer(zkey.domainSize * zkey.n8r);
 
