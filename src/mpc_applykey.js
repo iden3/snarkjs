@@ -19,6 +19,7 @@
 
 import * as binFileUtils from "@iden3/binfileutils";
 import { Scalar } from "ffjavascript";
+import { findPointOutOfSubgroupBls12381 } from "./subgroup_check.js";
 
 /*
     The points of a ceremony file are produced by other parties (the coordinator or the previous
@@ -59,7 +60,13 @@ export async function assertValidPoints(curve, groupName, buffLEM, sectionName) 
         }
     }
 
-    if (G.cofactor) {
+    if (G.cofactor && curve.name == "bls12381") {
+        // This curve has tests that need much shorter multiplications than the one by r
+        const i = await findPointOutOfSubgroupBls12381(curve, groupName, buffLEM);
+        if (i >= 0) {
+            throw new Error(`${sectionName}: Point ${i} is not valid. It is not in the subgroup of order r`);
+        }
+    } else if (G.cofactor) {
         // A point P of the curve is in the subgroup of order r if r*P == 0, that is, if (r-1)*P == -P.
         // r-1 is the element -1 of Fr, so the multiplication can be done in parallel with batchApplyKey.
         const buffNeg = await G.batchApplyKey(buffLEM, curve.Fr.negone, curve.Fr.one);
