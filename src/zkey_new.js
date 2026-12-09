@@ -27,9 +27,8 @@ import {
     startWriteSection,
     endWriteSection,
 } from "@iden3/binfileutils";
-import { log2, formatHash, assertCompleteBinFile } from "./misc.js";
+import { log2, formatHash, assertCompleteBinFile, createFastBlake2b } from "./misc.js";
 import { Scalar, BigBuffer } from "ffjavascript";
-import { blake2b } from "@noble/hashes/blake2b";
 import BigArray from "./bigarray.js";
 
 
@@ -39,7 +38,7 @@ export default async function newZKey(r1csName, ptauName, zkeyName, logger) {
     const TAU_G2 = 1;
     const ALPHATAU_G1 = 2;
     const BETATAU_G1 = 3;
-    const csHasher = blake2b.create({ dkLen: 64 });
+    const csHasher = createFastBlake2b();
 
     // The powers of tau are read by position: a file that is not complete can not be used
     await assertCompleteBinFile(ptauName);

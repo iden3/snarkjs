@@ -36,7 +36,6 @@
 //          G2*up*beta (compressed)
 
 import * as fastFile from "fastfile";
-import { blake2b } from "@noble/hashes/blake2b";
 import * as utils from "./powersoftau_utils.js";
 import * as misc from "./misc.js";
 import { applyKeyToChallengeSection } from "./mpc_applykey.js";
@@ -69,7 +68,7 @@ async function applyContribution(files, curve, challengeFilename, responseFileNa
     const fdTo = files.output(await fastFile.createOverride(responseFileName));
 
     // Calculate the hash
-    const challengeHasher = blake2b.create({ dkLen: 64 });
+    const challengeHasher = misc.createFastBlake2b();
     for (let i=0; i<fdFrom.totalSize; i+= fdFrom.pageSize) {
         if (logger) logger.debug(`Hashing challenge ${i}/${fdFrom.totalSize}`);
         const s = Math.min(fdFrom.totalSize - i, fdFrom.pageSize);
@@ -95,7 +94,7 @@ async function applyContribution(files, curve, challengeFilename, responseFileNa
         });
     }
 
-    const responseHasher = blake2b.create({ dkLen: 64 });
+    const responseHasher = misc.createFastBlake2b();
 
     await fdTo.write(challengeHash);
     responseHasher.update(challengeHash);
