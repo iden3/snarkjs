@@ -1725,8 +1725,12 @@ function toPartialHash(hash){
     (res32[10] = hash.v5l), (res32[11] = hash.v5h);
     (res32[12] = hash.v6l), (res32[13] = hash.v6h);
     (res32[14] = hash.v7l), (res32[15] = hash.v7h);
+    // The number of bytes that are already compressed is a 64 bit number: the response of a
+    // ceremony of a power of 25 or more has more than 4 GB
+    const compressed = hash.length - hash.pos;
+    res32[16] = compressed % 0x100000000;
+    res32[17] = Math.floor(compressed / 0x100000000);
     res32[18] = hash.pos;
-    res32[16] = hash.length-hash.pos;
     return res;
 }
 
@@ -1760,6 +1764,33 @@ async function sha256digest(data) {
         const buffer = await globalThis.crypto.subtle.digest("SHA-256", data.buffer);
         return new Uint8Array(buffer);
     }
+}
+
+/**
+ * A blake2b hasher of 64 bytes, to hash a lot of data. In Node.js it is the hasher of the crypto
+ * module, about 25 times faster than the JavaScript one. It only has update and digest: a hasher
+ * whose state is cloned or stored in a file must be created with blake2b.create.
+ */
+function createFastBlake2b() {
+    return blake2b.create({ dkLen: 64 });
+}
+
+/**
+ * Returns a buffer with n copies of buff, one after the other
+ * @param {Uint8Array} buff
+ * @param {number} n
+ */
+function repeatBuffer(buff, n) {
+    const res = new Uint8Array(buff.byteLength * n);
+    if (res.byteLength == 0) return res;
+    res.set(buff);
+    let filled = buff.byteLength;
+    while (filled < res.byteLength) {
+        const len = Math.min(filled, res.byteLength - filled);
+        res.copyWithin(filled, 0, len);
+        filled += len;
+    }
+    return res;
 }
 
 /**
@@ -4378,10 +4409,16 @@ async function writeContributions(fd, curve, contributions) {
     fd.pos = oldPos;
 }
 
+// The points of a section are written and hashed in blocks of this number of points
+const POINTS_PER_BLOCK = 1 << 16;
+// Number of points between two messages of progress
+const POINTS_PER_LOG = 1 << 24;
+
 function calculateFirstChallengeHash(curve, power, logger) {
     if (logger) logger.debug("Calculating First Challenge Hash");
 
-    const hasher = blake2b.create({ dkLen: 64 });
+    // The challenge of a power of 28 has more than 100 GB
+    const hasher = createFastBlake2b();
 
     const vG1 = new Uint8Array(curve.G1.F.n8*2);
     const vG2 = new Uint8Array(curve.G2.F.n8*2);
@@ -4406,22 +4443,14 @@ function calculateFirstChallengeHash(curve, power, logger) {
 
     return hasher.digest();
 
+    // Hashes n times the point
     function hashBlock(buff, n) {
-        // this block size is a good compromise between speed and the maximum
-        // input size of the Blake2b update method (65,535,720 bytes).
-        const blockSize = 341000;
-        const nBlocks = Math.floor(n / blockSize);
-        const rem = n % blockSize;
-        const bigBuff = new Uint8Array(blockSize * buff.byteLength);
-        for (let i=0; i<blockSize; i++) {
-            bigBuff.set(buff, i*buff.byteLength);
-        }
-        for (let i=0; i<nBlocks; i++) {
-            hasher.update(bigBuff);
-            if (logger) logger.debug("Initial hash: " +i*blockSize);
-        }
-        for (let i=0; i<rem; i++) {
-            hasher.update(buff);
+        const blockSize = Math.min(n, POINTS_PER_BLOCK);
+        const bigBuff = repeatBuffer(buff, blockSize);
+        for (let i=0; i<n; i+=blockSize) {
+            const nPoints = Math.min(blockSize, n-i);
+            hasher.update(nPoints == blockSize ? bigBuff : bigBuff.subarray(0, nPoints*buff.byteLength));
+            if ((logger)&&((i%POINTS_PER_LOG) == 0)&&i) logger.debug(`Initial hash: ${i}/${n}`);
         }
     }
 }
@@ -4455,60 +4484,23 @@ async function keyFromBeacon(curve, challengeHash, beaconHash, numIterationsExp)
     along with snarkJS. If not, see <https://www.gnu.org/licenses/>.
 */
 
+// The file is written with big pages: its sections are written in blocks of many points
+const FILE_CACHE_SIZE = 1 << 25;
+const FILE_PAGE_SIZE = 1 << 20;
+
 async function newAccumulator(curve, power, fileName, logger) {
 
-    const fd = await createBinFile(fileName, "ptau", 1, 7);
+    const fd = await createBinFile(fileName, "ptau", 1, 7, FILE_CACHE_SIZE, FILE_PAGE_SIZE);
 
     await writePTauHeader(fd, curve, power, 0);
 
-    const buffG1 = curve.G1.oneAffine;
-    const buffG2 = curve.G2.oneAffine;
+    const nPoints = 2 ** power;
 
-    // Write tauG1
-    ///////////
-    await startWriteSection(fd, 2);
-    const nTauG1 = (2 ** power) * 2 -1;
-    for (let i=0; i< nTauG1; i++) {
-        await fd.write(buffG1);
-        if ((logger)&&((i%100000) == 0)&&i) logger.log("tauG1: " + i);
-    }
-    await endWriteSection(fd);
-
-    // Write tauG2
-    ///////////
-    await startWriteSection(fd, 3);
-    const nTauG2 = (2 ** power);
-    for (let i=0; i< nTauG2; i++) {
-        await fd.write(buffG2);
-        if ((logger)&&((i%100000) == 0)&&i) logger.log("tauG2: " + i);
-    }
-    await endWriteSection(fd);
-
-    // Write alphaTauG1
-    ///////////
-    await startWriteSection(fd, 4);
-    const nAlfaTauG1 = (2 ** power);
-    for (let i=0; i< nAlfaTauG1; i++) {
-        await fd.write(buffG1);
-        if ((logger)&&((i%100000) == 0)&&i) logger.log("alphaTauG1: " + i);
-    }
-    await endWriteSection(fd);
-
-    // Write betaTauG1
-    ///////////
-    await startWriteSection(fd, 5);
-    const nBetaTauG1 = (2 ** power);
-    for (let i=0; i< nBetaTauG1; i++) {
-        await fd.write(buffG1);
-        if ((logger)&&((i%100000) == 0)&&i) logger.log("betaTauG1: " + i);
-    }
-    await endWriteSection(fd);
-
-    // Write betaG2
-    ///////////
-    await startWriteSection(fd, 6);
-    await fd.write(buffG2);
-    await endWriteSection(fd);
+    await writeSection(2, "tauG1", "G1", nPoints*2 - 1);
+    await writeSection(3, "tauG2", "G2", nPoints);
+    await writeSection(4, "alphaTauG1", "G1", nPoints);
+    await writeSection(5, "betaTauG1", "G1", nPoints);
+    await writeSection(6, "betaG2", "G2", 1);
 
     // Contributions
     ///////////
@@ -4525,6 +4517,21 @@ async function newAccumulator(curve, power, fileName, logger) {
     if (logger) logger.info(formatHash(firstChallengeHash, "First Contribution Hash:"));
 
     return firstChallengeHash;
+
+    // Writes a section with n times the generator of the group
+    async function writeSection(idSection, sectionName, groupName, n) {
+        const buffPoint = curve[groupName].oneAffine;
+        const blockSize = Math.min(n, POINTS_PER_BLOCK);
+        const buffBlock = repeatBuffer(buffPoint, blockSize);
+
+        await startWriteSection(fd, idSection);
+        for (let i=0; i<n; i+=blockSize) {
+            const nBlock = Math.min(blockSize, n-i);
+            await fd.write(nBlock == blockSize ? buffBlock : buffBlock.subarray(0, nBlock*buffPoint.byteLength));
+            if ((logger)&&((i%POINTS_PER_LOG) == 0)&&i) logger.log(`${sectionName}: ${i}/${n}`);
+        }
+        await endWriteSection(fd);
+    }
 
 }
 
@@ -4552,7 +4559,7 @@ async function exportChallenge(pTauFilename, challengeFilename, logger) {
 
     const fdTo = await createOverride(challengeFilename);
 
-    const toHash = blake2b.create({ dkLen: 64 });
+    const toHash = createFastBlake2b();
     await fdTo.write(lastResponseHash);
     toHash.update(lastResponseHash);
 
@@ -4666,6 +4673,7 @@ async function importResponse(oldPtauFilename, contributionFilename, newPTauFile
     if(!hashIsEqual(contributionPreviousHash,lastChallengeHash))
         throw new Error("Wrong contribution. This contribution is not based on the previous hash");
 
+    // The state of this hasher is stored in the contribution (partialHash): it has to be the JavaScript one
     const hasherResponse = blake2b.create({ dkLen: 64 });
     hasherResponse.update(contributionPreviousHash);
 
@@ -4695,7 +4703,7 @@ async function importResponse(oldPtauFilename, contributionFilename, newPTauFile
     if (logger) logger.info(formatHash(hashResponse, "Contribution Response Hash imported: "));
 
     if (importPoints) {
-        const nextChallengeHasher = blake2b.create({ dkLen: 64 });
+        const nextChallengeHasher = createFastBlake2b();
         nextChallengeHasher.update(hashResponse);
 
         await hashSection(nextChallengeHasher, fdNew, "G1", 2, (2 ** power) * 2 -1, "tauG1", logger);
@@ -4980,7 +4988,7 @@ async function verify(tauFilename, logger) {
     if (!res) return false;
 
 
-    const nextContributionHasher = blake2b.create({ dkLen: 64 });
+    const nextContributionHasher = createFastBlake2b();
     nextContributionHasher.update(curContr.responseHash);
 
     // Verify powers and compute nextChallengeHash
@@ -5569,7 +5577,7 @@ async function applyContribution$3(files, curve, challengeFilename, responseFile
     const fdTo = files.output(await createOverride(responseFileName));
 
     // Calculate the hash
-    const challengeHasher = blake2b.create({ dkLen: 64 });
+    const challengeHasher = createFastBlake2b();
     for (let i=0; i<fdFrom.totalSize; i+= fdFrom.pageSize) {
         if (logger) logger.debug(`Hashing challenge ${i}/${fdFrom.totalSize}`);
         const s = Math.min(fdFrom.totalSize - i, fdFrom.pageSize);
@@ -5595,7 +5603,7 @@ async function applyContribution$3(files, curve, challengeFilename, responseFile
         });
     }
 
-    const responseHasher = blake2b.create({ dkLen: 64 });
+    const responseHasher = createFastBlake2b();
 
     await fdTo.write(challengeHash);
     responseHasher.update(challengeHash);
@@ -5684,6 +5692,7 @@ async function beacon$1(oldPtauFilename, newPTauFilename, name,  beaconHashStr,n
 
     curContribution.key = await keyFromBeacon(curve, lastChallengeHash, beaconHash, numIterationsExp);
 
+    // The state of this hasher is stored in the contribution (partialHash): it has to be the JavaScript one
     const responseHasher = blake2b.create({ dkLen: 64 });
     responseHasher.update(lastChallengeHash);
 
@@ -5715,7 +5724,7 @@ async function beacon$1(oldPtauFilename, newPTauFilename, name,  beaconHashStr,n
 
     if (logger) logger.info(formatHash(hashResponse, "Contribution Response Hash imported: "));
 
-    const nextChallengeHasher = blake2b.create({ dkLen: 64 });
+    const nextChallengeHasher = createFastBlake2b();
     nextChallengeHasher.update(hashResponse);
 
     await hashSection(fdNew, "G1", 2, (2 ** power) * 2 -1, "tauG1", logger);
@@ -5861,6 +5870,7 @@ async function applyContribution$2(files, oldPtauFilename, newPTauFilename, name
     curContribution.key = createPTauKey(curve, lastChallengeHash, rng);
 
 
+    // The state of this hasher is stored in the contribution (partialHash): it has to be the JavaScript one
     const responseHasher = blake2b.create({ dkLen: 64 });
     responseHasher.update(lastChallengeHash);
 
@@ -5892,7 +5902,7 @@ async function applyContribution$2(files, oldPtauFilename, newPTauFilename, name
 
     if (logger) logger.info(formatHash(hashResponse, "Contribution Response Hash imported: "));
 
-    const nextChallengeHasher = blake2b.create({ dkLen: 64 });
+    const nextChallengeHasher = createFastBlake2b();
     nextChallengeHasher.update(hashResponse);
 
     await hashSection(fdNew, "G1", 2, (2 ** power) * 2 -1, "tauG1");
@@ -7745,7 +7755,7 @@ async function newZKey(r1csName, ptauName, zkeyName, logger) {
     const TAU_G2 = 1;
     const ALPHATAU_G1 = 2;
     const BETATAU_G1 = 3;
-    const csHasher = blake2b.create({ dkLen: 64 });
+    const csHasher = createFastBlake2b();
 
     // The powers of tau are read by position: a file that is not complete can not be used
     await assertCompleteBinFile(ptauName);
