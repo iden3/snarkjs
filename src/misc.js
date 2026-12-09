@@ -123,8 +123,12 @@ export function toPartialHash(hash){
     (res32[10] = hash.v5l), (res32[11] = hash.v5h);
     (res32[12] = hash.v6l), (res32[13] = hash.v6h);
     (res32[14] = hash.v7l), (res32[15] = hash.v7h);
+    // The number of bytes that are already compressed is a 64 bit number: the response of a
+    // ceremony of a power of 25 or more has more than 4 GB
+    const compressed = hash.length - hash.pos;
+    res32[16] = compressed % 0x100000000;
+    res32[17] = Math.floor(compressed / 0x100000000);
     res32[18] = hash.pos;
-    res32[16] = hash.length-hash.pos;
     return res;
 }
 
