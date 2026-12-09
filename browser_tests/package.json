@@ -9,5 +9,8 @@
     "ffjavascript": "^0.3.0",
     "puppeteer": "^25.19.0",
     "st": "3.0.0"
+  },
+  "allowScripts": {
+    "puppeteer": false
   }
 }
