@@ -83,12 +83,16 @@ cd snarkjs_example
 
 ### 1. Start a new powers of tau ceremony
 ```sh
-snarkjs powersoftau new bn128 14 pot14_0000.ptau -v
+snarkjs powersoftau new bls12381 14 pot14_0000.ptau -v
 ```
 
 The `new` command is used to start a powers of tau ceremony.
 
-The first parameter after `new` refers to the type of curve you wish to use. At the moment, we support both `bn128` and `bls12-381`.
+The first parameter after `new` is the curve of the ceremony. Two curves are supported: `bls12381` (BLS12-381) and `bn128` (BN254). This guide uses `bls12381`.
+
+The curve is fixed here for everything that follows: the circuit has to be compiled for the same curve (step 10), and the keys, the proofs and the verifiers are of that curve.
+
+> To follow this guide with `bn128`, write `bn128` where the commands of the steps 1, 4 and 18 say `bls12381`, and leave out the `--prime` option in step 10.
 
 The second parameter, in this case `14`, is the power of two of the maximum number of constraints that the ceremony can accept: in this case, the number of constraints is `2 ^ 14 = 16,384`. The maximum value supported here is `28`, which means you can use `snarkjs` to securely generate zk-snark parameters for circuits with up to `2 ^ 28` (≈268 million) constraints.
 
@@ -118,13 +122,13 @@ By letting you write the random text as part of the command, the `-e` parameter 
 ### 4. Provide a third contribution using third-party software
 ```sh
 snarkjs powersoftau export challenge pot14_0002.ptau challenge_0003
-snarkjs powersoftau challenge contribute bn128 challenge_0003 response_0003 -e="some random text"
+snarkjs powersoftau challenge contribute bls12381 challenge_0003 response_0003 -e="some random text"
 snarkjs powersoftau import response pot14_0002.ptau response_0003 pot14_0003.ptau -n="Third contribution name"
 ```
 
-The challenge and response files are compatible with [this software](https://github.com/kobigurk/phase2-bn254).
+The challenge is a file with the points of the ceremony, and the response is the same file after a contribution. Any software that reads and writes these files can contribute, which allows you to use different types of software in a single ceremony. Here the contribution is made by `snarkjs` itself, with the `challenge contribute` command, which takes the curve as its first parameter.
 
-This allows you to use different types of software in a single ceremony.
+For `bn128`, the challenge and response files are compatible with [this software](https://github.com/kobigurk/phase2-bn254).
 
 ### 5. Verify the protocol so far
 ```sh
@@ -168,6 +172,16 @@ Under the hood,  the `prepare phase2` command calculates the encrypted evaluatio
 
 ---
 **NOTE**
+
+Instead of running the steps 1 to 7, you can use the prepared (phase2) ptau file of a public ceremony. A ptau file only works with circuits compiled for its curve.
+
+**BLS12-381**
+
+The powers of tau ceremony for `bls12381` is in progress. Its prepared ptau files will be listed here when it finishes.
+
+Until then, the file that you create in the steps 1 to 7 is enough to follow this guide and to test your circuits. Do not use it in production: its contributions are only the ones that you make here.
+
+**BN128 (BN254)**
 
 Prepared (phase2) Ptau files for bn128 with 54 contributions and a beacon can be found here:
 
@@ -253,10 +267,12 @@ In this case, we've chosen `1000`,  but we can change this to anything we want (
 
 ### 10. Compile the circuit
 ```sh
-circom --r1cs --wasm --c --sym --inspect circuit.circom
+circom --r1cs --wasm --c --sym --inspect --prime bls12381 circuit.circom
 ```
 
-The `circom` command takes one input (the circuit to compile, in our case `circuit.circom`) and three options:
+The `circom` command takes one input (the circuit to compile, in our case `circuit.circom`) and these options:
+
+- `prime`: the curve that the circuit is compiled for. It has to be the curve of the powers of tau (step 1). `circom` compiles for `bn128` if this option is not given, so it is required for `bls12381`.
 
 - `r1cs`: generates `circuit.r1cs` (the r1cs constraint system of the circuit in binary format).
 
@@ -267,6 +283,14 @@ The `circom` command takes one input (the circuit to compile, in our case `circu
 - `sym`: generates `circuit.sym` (a symbols file required for debugging and printing the constraint system in an annotated mode).
 
 - `inspect`: does additional checks over the constraints produced.
+
+If the circuit is compiled for a curve that is not the one of the powers of tau, the setup (step 15) stops with this error:
+
+```
+[ERROR] snarkJS: r1cs curve does not match powers of tau ceremony curve
+```
+
+The first line that step 11 prints is the curve of the compiled circuit.
 
 
 ### 11. View information about the circuit
@@ -279,11 +303,12 @@ The `info` command is used to print circuit stats.
 You should see the following output:
 
 ```
-[INFO]  snarkJS: Curve: bn-128
+[INFO]  snarkJS: Curve: bls12-381
 [INFO]  snarkJS: # of Wires: 1003
 [INFO]  snarkJS: # of Constraints: 1000
 [INFO]  snarkJS: # of Private Inputs: 2
 [INFO]  snarkJS: # of Public Inputs: 0
+[INFO]  snarkJS: # of Labels: 1004
 [INFO]  snarkJS: # of Outputs: 1
 ```
 
@@ -403,11 +428,11 @@ We provide a second contribution.
 
 ```sh
 snarkjs zkey export bellman circuit_0002.zkey  challenge_phase2_0003
-snarkjs zkey bellman contribute bn128 challenge_phase2_0003 response_phase2_0003 -e="some random text"
+snarkjs zkey bellman contribute bls12381 challenge_phase2_0003 response_phase2_0003 -e="some random text"
 snarkjs zkey import bellman circuit_0002.zkey response_phase2_0003 circuit_0003.zkey -n="Third contribution name"
 ```
 
-And a third using [third-party software](https://github.com/kobigurk/phase2-bn254).
+And a third one through a challenge file, as in step 4. For `bn128`, these files are the ones of this [third-party software](https://github.com/kobigurk/phase2-bn254).
 
 ### 19. Verify the latest `zkey`
 ```sh
@@ -532,7 +557,9 @@ snarkjs zkey export solidityverifier circuit_final.zkey verifier.sol
 
 Finally, we export the verifier as a Solidity smart contract so that we can publish it on-chain -- using [remix](https://remix.ethereum.org/) for example. For details on how to do this, refer to section 4 of [this tutorial](https://blog.iden3.io/first-zk-proof.html).
 
-The verifier is generated from a template that depends on the protocol (`groth16`, `plonk` or `fflonk`) and on the curve of the zkey (`bn128` or `bls12381`). The right one is selected automatically. The templates are in the [templates](templates) directory and are named `verifier_<protocol>_<curve>.sol.ejs`.
+The verifier is generated from a template that depends on the protocol (`groth16`, `plonk` or `fflonk`) and on the curve of the zkey (`bls12381` or `bn128`). The right one is selected automatically. The templates are in the [templates](templates) directory and are named `verifier_<protocol>_<curve>.sol.ejs`.
+
+The verifier of this guide is the one for `bls12381`, which only works in a chain with the Pectra upgrade (see [below](#verifiers-for-the-bls12-381-curve)). In remix, deploy it in an environment of the Prague fork or a later one.
 
 `verifyProof` is an `external` function. When it returns, it ends the call that it runs in, so it can not be used as an internal function: a contract that verifies proofs must call the deployed verifier, or `this.verifyProof` if it inherits from it.
 
