@@ -947,7 +947,11 @@ async function zkeyNew(params, options) {
     if (options.verbose) Logger.setLogLevel("DEBUG");
 
     // Discard csHash
-    await zkey.newZKey(r1csName, ptauName, zkeyName, logger);
+    const res = await zkey.newZKey(r1csName, ptauName, zkeyName, logger);
+
+    // newZKey logs the error and returns -1 when it can not create the zkey, for example when
+    // the r1cs is not of the curve of the powers of tau
+    if (res === -1) return 1;
 
     return 0;
 }
