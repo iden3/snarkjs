@@ -49,6 +49,8 @@ export default [
                 "error",
                 { "caughtErrors": "none" }
             ],
+            // As in ESLint 9: this rule was not one of the recommended ones
+            "no-useless-assignment": "off",
         }
     },
 ];
