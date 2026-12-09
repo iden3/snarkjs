@@ -6224,10 +6224,14 @@ async function applyContribution$2(files, oldPtauFilename, newPTauFilename, name
 
 async function preparePhase2(oldPtauFilename, newPTauFilename, logger) {
 
+    // Each power is read and written in one buffer, of tens of gigabytes in the big
+    // ceremonies. With the pages of 8 KiB that fastfile uses by default such a buffer is
+    // millions of pages: more than a read can load at once, with memory of the heap for
+    // each of them. With pages of 16 MiB, the ones of zkey new, it is a few thousand
     const {fd: fdOld, sections} = await readBinFile(oldPtauFilename, "ptau", 1);
     const {curve, power} = await readPTauHeader(fdOld, sections);
 
-    const fdNew = await createBinFile(newPTauFilename, "ptau", 1, 11);
+    const fdNew = await createBinFile(newPTauFilename, "ptau", 1, 11, 1<<22, 1<<24);
     await writePTauHeader(fdNew, curve, power);
 
     await copySection(fdOld, sections, fdNew, 2);
@@ -6422,10 +6426,13 @@ async function truncate(ptauFilename, template, logger) {
 
 async function convert(oldPtauFilename, newPTauFilename, logger) {
 
+    // As in prepare phase2: each power of tauG1 is read and written in one buffer, so
+    // the files are opened with pages of 16 MiB and not with the ones of 8 KiB that
+    // fastfile uses by default
     const {fd: fdOld, sections} = await readBinFile(oldPtauFilename, "ptau", 1);
     const {curve, power} = await readPTauHeader(fdOld, sections);
 
-    const fdNew = await createBinFile(newPTauFilename, "ptau", 1, 11);
+    const fdNew = await createBinFile(newPTauFilename, "ptau", 1, 11, 1<<22, 1<<24);
     await writePTauHeader(fdNew, curve, power);
 
     // const fdTmp = await fastFile.createOverride(newPTauFilename+ ".tmp");
