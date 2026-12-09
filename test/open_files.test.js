@@ -23,6 +23,15 @@ describe("Open files", function () {
     // The file descriptors that the process has open
     const openFiles = () => fs.readdirSync("/dev/fd").length;
 
+    // fastfile resolves the close of a file before its descriptor is released, so the descriptors
+    // of the files that were closed may still be there for a moment. A file that is left open stays.
+    async function assertOpenFiles(expected) {
+        for (let i=0; (i<200) && (openFiles() != expected); i++) {
+            await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        assert.equal(openFiles(), expected);
+    }
+
     before(async function () {
         // There is no list of the open files in every platform
         if (!fs.existsSync("/dev/fd")) this.skip();
@@ -47,7 +56,7 @@ describe("Open files", function () {
         assert.equal(await snarkjs.zKey.verifyFromR1cs(r1cs, ptau, zkeyContributed), true);
         assert.equal(await snarkjs.zKey.verifyFromInit(zkeyNew, ptau, zkeyContributed), true);
 
-        assert.equal(openFiles(), before);
+        await assertOpenFiles(before);
     });
 
     it("zkey verify closes its files when the zkey is not valid", async () => {
@@ -56,17 +65,17 @@ describe("Open files", function () {
         // The zkey of another circuit
         assert.equal(await snarkjs.zKey.verifyFromR1cs(otherR1cs, ptau, zkeyContributed), false);
 
-        assert.equal(openFiles(), before);
+        await assertOpenFiles(before);
     });
 
     it("groth16 prove closes its files when it makes the proof and when it can not", async () => {
         const before = openFiles();
 
         await snarkjs.groth16.prove(zkeyContributed, path.join("test", "groth16", "witness.wtns"));
-        assert.equal(openFiles(), before);
+        await assertOpenFiles(before);
 
         // The witness of another circuit
         await assert.rejects(snarkjs.groth16.prove(zkeyContributed, path.join("test", "circuit2", "witness.wtns")), /Invalid witness length/);
-        assert.equal(openFiles(), before);
+        await assertOpenFiles(before);
     });
 });
