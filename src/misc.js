@@ -174,6 +174,52 @@ export async function sha256digest(data) {
 }
 
 /**
+ * A blake2b hasher of 64 bytes, to hash a lot of data. In Node.js it is the hasher of the crypto
+ * module, about 25 times faster than the JavaScript one. It only has update and digest: a hasher
+ * whose state is cloned or stored in a file must be created with blake2b.create.
+ */
+export function createFastBlake2b() {
+    if (!process.browser) {
+        let hasher;
+        try {
+            hasher = crypto.createHash("blake2b512");
+        } catch (err) {
+            // This Node.js is built with a library that does not have this hash
+        }
+        if (hasher) {
+            return {
+                update(data) {
+                    hasher.update(data);
+                    return this;
+                },
+                digest() {
+                    return new Uint8Array(hasher.digest());
+                },
+            };
+        }
+    }
+    return blake2b.create({ dkLen: 64 });
+}
+
+/**
+ * Returns a buffer with n copies of buff, one after the other
+ * @param {Uint8Array} buff
+ * @param {number} n
+ */
+export function repeatBuffer(buff, n) {
+    const res = new Uint8Array(buff.byteLength * n);
+    if (res.byteLength == 0) return res;
+    res.set(buff);
+    let filled = buff.byteLength;
+    while (filled < res.byteLength) {
+        const len = Math.min(filled, res.byteLength - filled);
+        res.copyWithin(filled, 0, len);
+        filled += len;
+    }
+    return res;
+}
+
+/**
  * @param {Uint8Array} data
  * @param {number} offset
  */
