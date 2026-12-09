@@ -24,10 +24,13 @@ import {BigBuffer} from "ffjavascript";
 
 export default async function convert(oldPtauFilename, newPTauFilename, logger) {
 
-    const {fd: fdOld, sections} = await binFileUtils.readBinFile(oldPtauFilename, "ptau", 1);
+    // As in prepare phase2: each power of tauG1 is read and written in one buffer, so
+    // the files are opened with pages of 16 MiB and not with the ones of 8 KiB that
+    // fastfile uses by default
+    const {fd: fdOld, sections} = await binFileUtils.readBinFile(oldPtauFilename, "ptau", 1, 1<<22, 1<<24);
     const {curve, power} = await utils.readPTauHeader(fdOld, sections);
 
-    const fdNew = await binFileUtils.createBinFile(newPTauFilename, "ptau", 1, 11);
+    const fdNew = await binFileUtils.createBinFile(newPTauFilename, "ptau", 1, 11, 1<<22, 1<<24);
     await utils.writePTauHeader(fdNew, curve, power);
 
     // const fdTmp = await fastFile.createOverride(newPTauFilename+ ".tmp");
