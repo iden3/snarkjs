@@ -22,6 +22,10 @@
     "solc": {
       "tmp": "^0.2.6"
     },
-    "serialize-javascript": "^7.1.5"
+    "serialize-javascript": "^7.1.5",
+    "mocha": {
+      "glob": "^15.0.3",
+      "minimatch": "^11.0.12"
+    }
   }
 }
