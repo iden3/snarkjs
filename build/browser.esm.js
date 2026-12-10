@@ -3106,7 +3106,23 @@ function toArray32(s, size) {
     return res;
 }
 
-/* globals WebAssembly */
+/*
+
+Copyright 2020 0KIMS association.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+
+*/
 
 async function builder(code, options) {
     let instance;
@@ -3294,7 +3310,7 @@ async function builder(code, options) {
         wc = new WitnessCalculatorCircom2(instance, sanityCheck);
     } else if (majorVersion === 1) {
         if (codeIsWebAssemblyInstance) {
-            throw new Error('Loading code from WebAssembly instance is not supported for circom version 1');
+            throw new Error("Loading code from WebAssembly instance is not supported for circom version 1");
         }
         wc = new WitnessCalculatorCircom1(memory, instance, sanityCheck);
     } else {
@@ -3365,7 +3381,7 @@ class WitnessCalculatorCircom1 {
             try {
                 this.instance.exports.getSignalOffset32(pSigOffset, 0, hMSB, hLSB);
             } catch (err) {
-                throw new Error(`Signal ${k} is not an input of the circuit.`);
+                throw new Error(`Signal ${k} is not an input of the circuit.`, { cause: err });
             }
             const sigOffset = this.getInt(pSigOffset);
             const fArr = flatArray(input[k]);
@@ -3554,7 +3570,7 @@ class WitnessCalculatorCircom2 {
                     input_counter++;
                 } catch (err) {
                     // console.log(`After adding signal ${i} of ${k}`)
-                    throw new Error(err);
+                    throw new Error(err, { cause: err });
                 }
             }
 
