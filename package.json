@@ -56,15 +56,15 @@
     "url": "https://github.com/iden3/snarkjs.git"
   },
   "dependencies": {
-    "@iden3/binfileutils": "0.0.12",
+    "@iden3/binfileutils": "0.0.13",
     "@noble/hashes": "^1.7.1",
     "bfj": "^9.1.5",
     "circom_runtime": "0.1.28",
     "ejs": "^3.1.6",
     "fastfile": "0.0.21",
-    "ffjavascript": "0.3.1",
+    "ffjavascript": "0.4.0",
     "logplease": "^1.2.15",
-    "r1csfile": "0.0.48"
+    "r1csfile": "0.0.49"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
