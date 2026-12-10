@@ -29,10 +29,13 @@ class FastFile {
         this.maxPagesLoaded = Math.floor( cacheSize / this.pageSize)+1;
         this.pages = {};
         this.pendingLoads = [];
+        this.firstPendingLoad = 0;
         this.writing = false;
         this.reading = false;
+        this.loadScheduled = false;
         this.avBuffs = [];
         this.history = {};
+        this.maxPromises = 1 << 10;
     }
 
     _loadPage(p) {
@@ -54,8 +57,8 @@ class FastFile {
         if (!self.logHistory) return;
         logEntry.push("==" + s+ " " +p);
         let S = "";
-        for (let i=0; i<self.pendingLoads.length; i++) {
-            if (self.pendingLoads[i].page == p) S = S + " " + i;
+        for (let i=self.firstPendingLoad; i<self.pendingLoads.length; i++) {
+            if (self.pendingLoads[i].page == p) S = S + " " + (i - self.firstPendingLoad);
         }
         if (S) logEntry.push("Pending loads:"+S);
         if (typeof self.pages[p] != "undefined") {
@@ -84,6 +87,20 @@ class FastFile {
     }
 
 
+    // Asks for a call to _triggerLoad in the next turn of the event loop, unless one is
+    // already asked for. A call that leaves loads pending asks for the next one, and each
+    // round of writes that finishes asks for one too. Without this limit all of them stay
+    // alive while there are loads pending, one more for each round of writes, and a write
+    // of many pages takes a time that grows with the square of the number of pages.
+    _scheduleLoad() {
+        const self = this;
+        if (self.loadScheduled) return;
+        self.loadScheduled = true;
+        setImmediate(() => {
+            self.loadScheduled = false;
+            self._triggerLoad();
+        });
+    }
 
     _triggerLoad() {
         const self = this;
@@ -103,14 +120,23 @@ class FastFile {
 
         const ops = [];
 
+        // The loads are taken from the head of the queue with an index, and the ones
+        // that are taken stay in the array, before firstPendingLoad, until they are
+        // half of it or more. Removing them moves the rest of the queue: a shift() for
+        // each load, or a splice() in each call when a call can take only a few, makes
+        // a read or a write of many pages take a time that grows with the square of
+        // the number of pages. The array is emptied when all its loads are taken, so
+        // its length still says if there are loads pending.
+        let nextLoad = self.firstPendingLoad;
+
         // while pending loads and
         //     the page is loaded or I can recover one.
         while (
-            (self.pendingLoads.length>0) &&
-            (   (typeof self.pages[self.pendingLoads[0].page] != "undefined" )
-              ||(  (freePages>0)
-                 ||(deletablePages.length>0)))) {
-            const load = self.pendingLoads.shift();
+            (nextLoad < self.pendingLoads.length) &&
+            (   (typeof self.pages[self.pendingLoads[nextLoad].page] != "undefined" )
+            ||(  (freePages>0)
+                ||(deletablePages.length>0)))) {
+            const load = self.pendingLoads[nextLoad++];
             if (typeof self.pages[load.page] != "undefined") {
                 self.pages[load.page].pendingOps ++;
                 const idx = deletablePages.indexOf(load.page);
@@ -157,11 +183,28 @@ class FastFile {
                 }
             }
         }
+        if (nextLoad == self.pendingLoads.length) {
+            self.pendingLoads = [];
+            self.firstPendingLoad = 0;
+        } else if (nextLoad*2 >= self.pendingLoads.length) {
+            self.pendingLoads.splice(0, nextLoad);
+            self.firstPendingLoad = 0;
+        } else {
+            self.firstPendingLoad = nextLoad;
+        }
         // if (ops.length>1) console.log(ops.length);
 
-        Promise.all(ops).then( () => {
+        // This avoids 'too many promises for Promise.all' error
+        const opsWrapper = [];
+        for (let from=0; from<ops.length; from+=this.maxPromises) {
+            let to = Math.min(from+this.maxPromises, ops.length);
+            const opsSlice = ops.slice(from, to);
+            opsWrapper.push(Promise.all(opsSlice));
+        }
+
+        Promise.all(opsWrapper).then( () => {
             self.reading = false;
-            if (self.pendingLoads.length>0) setImmediate(self._triggerLoad.bind(self));
+            if (self.pendingLoads.length>0) self._scheduleLoad();
             self._tryClose();
         });
 
@@ -215,7 +258,7 @@ class FastFile {
                 self.writing = false;
                 setImmediate(self._triggerWrite.bind(self));
                 self._tryClose();
-                if (self.pendingLoads.length>0) setImmediate(self._triggerLoad.bind(self));
+                if (self.pendingLoads.length>0) self._scheduleLoad();
             });
         }
     }
@@ -230,12 +273,12 @@ class FastFile {
     async write(buff, pos) {
         if (buff.byteLength == 0) return;
         const self = this;
-/*
+        /*
         if (buff.byteLength > self.pageSize*self.maxPagesLoaded*0.8) {
             const cacheSize = Math.floor(buff.byteLength * 1.1);
             this.maxPagesLoaded = Math.floor( cacheSize / self.pageSize)+1;
         }
-*/
+        */
         if (typeof pos == "undefined") pos = self.pos;
         self.pos = pos+buff.byteLength;
         if (self.totalSize < pos + buff.byteLength) self.totalSize = pos + buff.byteLength;
@@ -318,7 +361,7 @@ class FastFile {
             r = r-l;
             p ++;
             o = 0;
-            if (self.pendingLoads.length>0) setImmediate(self._triggerLoad.bind(self));
+            if (self.pendingLoads.length>0) self._scheduleLoad();
         }
 
         this.pos = pos + len;
@@ -465,7 +508,7 @@ class FastFile {
             currentPosition = self.pos;
             currentPage++;
 
-            if (self.pendingLoads.length > 0) setImmediate(self._triggerLoad.bind(self));
+            if (self.pendingLoads.length > 0) self._scheduleLoad();
         }
 
         return str;
@@ -877,8 +920,6 @@ const O_CREAT = 512;
 const O_RDWR = 2;
 const O_RDONLY = 0;
 
-/* global fetch */
-
 const DEFAULT_CACHE_SIZE = (1 << 16);
 const DEFAULT_PAGE_SIZE = (1 << 13);
 
@@ -899,7 +940,7 @@ async function createOverride(o, b, c) {
     } else if (o.type == "bigMem") {
         return createNew(o);
     } else {
-        throw new Error("Invalid FastFile type: "+o.type);
+        throw new Error("Invalid FastFile type: " + o.type);
     }
 }
 
@@ -912,7 +953,7 @@ async function readExisting(o, b, c) {
     }
     {
         if (typeof o === "string") {
-            const buff = await fetch(o).then( function(res) {
+            const buff = await fetch(o).then(function (res) {
                 return res.arrayBuffer();
             }).then(function (ab) {
                 return new Uint8Array(ab);
@@ -930,7 +971,7 @@ async function readExisting(o, b, c) {
     } else if (o.type == "bigMem") {
         return await readExisting$1(o);
     } else {
-        throw new Error("Invalid FastFile type: "+o.type);
+        throw new Error("Invalid FastFile type: " + o.type);
     }
 }
 
@@ -938,32 +979,55 @@ async function readBinFile(fileName, type, maxVersion, cacheSize, pageSize) {
 
     const fd = await readExisting(fileName);
 
-    const b = await fd.read(4);
-    let readedType = "";
-    for (let i=0; i<4; i++) readedType += String.fromCharCode(b[i]);
+    try {
+        // A file that is cut, for example because its download did not finish, is
+        // smaller than what its header and its sections say. What is read after the
+        // end of a file is not content of the file, so nothing is read from there
+        const notComplete = () => new Error((typeof fileName === "string" ? fileName : "File") + ": The file is not complete. It is smaller than its sections");
 
-    if (readedType != type) throw new Error(fileName + ": Invalid File format");
+        // The type (4 bytes), the version (4 bytes) and the number of sections (4 bytes)
+        if (fd.totalSize < 12) throw notComplete();
 
-    let v = await fd.readULE32();
+        const b = await fd.read(4);
+        let readedType = "";
+        for (let i=0; i<4; i++) readedType += String.fromCharCode(b[i]);
 
-    if (v>maxVersion) throw new Error("Version not supported");
+        if (readedType != type) throw new Error(fileName + ": Invalid File format");
 
-    const nSections = await fd.readULE32();
+        let v = await fd.readULE32();
 
-    // Scan sections
-    let sections = [];
-    for (let i=0; i<nSections; i++) {
-        let ht = await fd.readULE32();
-        let hl = await fd.readULE64();
-        if (typeof sections[ht] == "undefined") sections[ht] = [];
-        sections[ht].push({
-            p: fd.pos,
-            size: hl
-        });
-        fd.pos += hl;
+        if (v>maxVersion) throw new Error("Version not supported");
+
+        const nSections = await fd.readULE32();
+
+        // Scan sections
+        let sections = [];
+        for (let i=0; i<nSections; i++) {
+            // The id (4 bytes) and the size (8 bytes) of the section
+            if (fd.pos + 12 > fd.totalSize) throw notComplete();
+            let ht = await fd.readULE32();
+            let hl = await fd.readULE64();
+            if (typeof sections[ht] == "undefined") sections[ht] = [];
+            sections[ht].push({
+                p: fd.pos,
+                size: hl
+            });
+            fd.pos += hl;
+            if (fd.pos > fd.totalSize) throw notComplete();
+        }
+
+        return {fd, sections};
+    } catch (err) {
+        // The file is not returned, so the caller can not close it. A file that is left
+        // open is closed when the garbage collector finds it: Node.js 24 warns about it,
+        // and Node.js 26 throws an error that is not caught
+        try {
+            await fd.close();
+        } catch (errClose) {
+            // The error that is reported is the one of the file
+        }
+        throw err;
     }
-
-    return {fd, sections};
 }
 
 async function createBinFile(fileName, type, version, nSections, cacheSize, pageSize) {
@@ -1142,57 +1206,75 @@ var curves = /*#__PURE__*/Object.freeze({
     getCurveFromName: getCurveFromName
 });
 
-function number(n) {
+/**
+ * Internal assertion helpers.
+ * @module
+ */
+/** Asserts something is positive integer. */
+function anumber(n) {
     if (!Number.isSafeInteger(n) || n < 0)
-        throw new Error(`positive integer expected, not ${n}`);
+        throw new Error('positive integer expected, got ' + n);
 }
-// copied from utils
+/** Is number an Uint8Array? Copied from utils for perf. */
 function isBytes(a) {
-    return (a instanceof Uint8Array ||
-        (a != null && typeof a === 'object' && a.constructor.name === 'Uint8Array'));
+    return a instanceof Uint8Array || (ArrayBuffer.isView(a) && a.constructor.name === 'Uint8Array');
 }
-function bytes(b, ...lengths) {
+/** Asserts something is Uint8Array. */
+function abytes(b, ...lengths) {
     if (!isBytes(b))
         throw new Error('Uint8Array expected');
     if (lengths.length > 0 && !lengths.includes(b.length))
-        throw new Error(`Uint8Array expected of length ${lengths}, not of length=${b.length}`);
+        throw new Error('Uint8Array expected of length ' + lengths + ', got length=' + b.length);
 }
-function exists(instance, checkFinished = true) {
+/** Asserts a hash instance has not been destroyed / finished */
+function aexists(instance, checkFinished = true) {
     if (instance.destroyed)
         throw new Error('Hash instance has been destroyed');
     if (checkFinished && instance.finished)
         throw new Error('Hash#digest() has already been called');
 }
-function output(out, instance) {
-    bytes(out);
+/** Asserts output is properly-sized byte array */
+function aoutput(out, instance) {
+    abytes(out);
     const min = instance.outputLen;
     if (out.length < min) {
-        throw new Error(`digestInto() expects output buffer of length at least ${min}`);
+        throw new Error('digestInto() expects output buffer of length at least ' + min);
     }
 }
 
-/*! noble-hashes - MIT License (c) 2022 Paul Miller (paulmillr.com) */
-const u32 = (arr) => new Uint32Array(arr.buffer, arr.byteOffset, Math.floor(arr.byteLength / 4));
-const isLE = new Uint8Array(new Uint32Array([0x11223344]).buffer)[0] === 0x44;
+/**
+ * Utilities for hex, bytes, CSPRNG.
+ * @module
+ */
+function u32(arr) {
+    return new Uint32Array(arr.buffer, arr.byteOffset, Math.floor(arr.byteLength / 4));
+}
+/** Is current platform little-endian? Most are. Big-Endian platform: IBM */
+const isLE = /* @__PURE__ */ (() => new Uint8Array(new Uint32Array([0x11223344]).buffer)[0] === 0x44)();
 // The byte swap operation for uint32
-const byteSwap = (word) => ((word << 24) & 0xff000000) |
-    ((word << 8) & 0xff0000) |
-    ((word >>> 8) & 0xff00) |
-    ((word >>> 24) & 0xff);
-// Conditionally byte swap if on a big-endian platform
-const byteSwapIfBE = isLE ? (n) => n : (n) => byteSwap(n);
-// In place byte swap for Uint32Array
+function byteSwap(word) {
+    return (((word << 24) & 0xff000000) |
+        ((word << 8) & 0xff0000) |
+        ((word >>> 8) & 0xff00) |
+        ((word >>> 24) & 0xff));
+}
+/** Conditionally byte swap if on a big-endian platform */
+const byteSwapIfBE = isLE
+    ? (n) => n
+    : (n) => byteSwap(n);
+/** In place byte swap for Uint32Array */
 function byteSwap32(arr) {
     for (let i = 0; i < arr.length; i++) {
         arr[i] = byteSwap(arr[i]);
     }
 }
 /**
+ * Convert JS string to byte array.
  * @example utf8ToBytes('abc') // new Uint8Array([97, 98, 99])
  */
 function utf8ToBytes(str) {
     if (typeof str !== 'string')
-        throw new Error(`utf8ToBytes expected string, got ${typeof str}`);
+        throw new Error('utf8ToBytes expected string, got ' + typeof str);
     return new Uint8Array(new TextEncoder().encode(str)); // https://bugzil.la/1681809
 }
 /**
@@ -1203,16 +1285,17 @@ function utf8ToBytes(str) {
 function toBytes(data) {
     if (typeof data === 'string')
         data = utf8ToBytes(data);
-    bytes(data);
+    abytes(data);
     return data;
 }
-// For runtime check if class implements interface
+/** For runtime check if class implements interface */
 class Hash {
     // Safe version that clones internal state
     clone() {
         return this._cloneInto();
     }
 }
+/** Wraps hash function, creating an interface on top of it */
 function wrapConstructor(hashCons) {
     const hashC = (msg) => hashCons().update(toBytes(msg)).digest();
     const tmp = hashCons();
@@ -1230,8 +1313,14 @@ function wrapConstructorWithOpts(hashCons) {
     return hashC;
 }
 
-// Blake is based on ChaCha permutation.
-// For BLAKE2b, the two extra permutations for rounds 10 and 11 are SIGMA[10..11] = SIGMA[0..1].
+/**
+ * Internal helpers for blake hash.
+ * @module
+ */
+/**
+ * Internal blake variable.
+ * For BLAKE2b, the two extra permutations for rounds 10 and 11 are SIGMA[10..11] = SIGMA[0..1].
+ */
 // prettier-ignore
 const SIGMA = /* @__PURE__ */ new Uint8Array([
     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
@@ -1246,7 +1335,13 @@ const SIGMA = /* @__PURE__ */ new Uint8Array([
     10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0,
     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
     14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3,
+    // Blake1, unused in others
+    11, 8, 12, 0, 5, 2, 15, 13, 10, 14, 3, 6, 7, 1, 9, 4,
+    7, 9, 3, 1, 13, 12, 11, 14, 2, 6, 5, 10, 4, 0, 15, 8,
+    9, 0, 5, 7, 2, 4, 10, 15, 14, 1, 11, 12, 6, 8, 3, 13,
+    2, 12, 6, 10, 0, 11, 8, 3, 4, 13, 7, 5, 15, 14, 1, 9,
 ]);
+/** Class, from which others are subclassed. */
 class BLAKE extends Hash {
     constructor(blockLen, outputLen, opts = {}, keyLen, saltLen, persLen) {
         super();
@@ -1256,21 +1351,22 @@ class BLAKE extends Hash {
         this.pos = 0;
         this.finished = false;
         this.destroyed = false;
-        number(blockLen);
-        number(outputLen);
-        number(keyLen);
+        anumber(blockLen);
+        anumber(outputLen);
+        anumber(keyLen);
         if (outputLen < 0 || outputLen > keyLen)
             throw new Error('outputLen bigger than keyLen');
         if (opts.key !== undefined && (opts.key.length < 1 || opts.key.length > keyLen))
-            throw new Error(`key must be up 1..${keyLen} byte long or undefined`);
+            throw new Error('key length must be undefined or 1..' + keyLen);
         if (opts.salt !== undefined && opts.salt.length !== saltLen)
-            throw new Error(`salt must be ${saltLen} byte long or undefined`);
+            throw new Error('salt must be undefined or ' + saltLen);
         if (opts.personalization !== undefined && opts.personalization.length !== persLen)
-            throw new Error(`personalization must be ${persLen} byte long or undefined`);
-        this.buffer32 = u32((this.buffer = new Uint8Array(blockLen)));
+            throw new Error('personalization must be undefined or ' + persLen);
+        this.buffer = new Uint8Array(blockLen);
+        this.buffer32 = u32(this.buffer);
     }
     update(data) {
-        exists(this);
+        aexists(this);
         // Main difference with other hashes: there is flag for last block,
         // so we cannot process current block before we know that there
         // is the next one. This significantly complicates logic and reduces ability
@@ -1313,8 +1409,8 @@ class BLAKE extends Hash {
         return this;
     }
     digestInto(out) {
-        exists(this);
-        output(out, this);
+        aexists(this);
+        aoutput(out, this);
         const { pos, buffer32 } = this;
         this.finished = true;
         // Padding
@@ -1348,9 +1444,13 @@ class BLAKE extends Hash {
     }
 }
 
+/**
+ * Internal helpers for u64. BigUint64Array is too slow as per 2025, so we implement it using Uint32Array.
+ * @todo re-check https://issues.chromium.org/issues/42212588
+ * @module
+ */
 const U32_MASK64 = /* @__PURE__ */ BigInt(2 ** 32 - 1);
 const _32n = /* @__PURE__ */ BigInt(32);
-// We are not using BigUint64Array, because they are extremely slow as per 2022
 function fromBig(n, le = false) {
     if (le)
         return { h: Number(n & U32_MASK64), l: Number((n >> _32n) & U32_MASK64) };
@@ -1408,6 +1508,10 @@ const u64 = {
 };
 var u64$1 = u64;
 
+/**
+ * Blake2b hash function. Focuses on 64-bit platforms, but in JS speed different from Blake2s is negligible.
+ * @module
+ */
 // Same as SHA-512 but LE
 // prettier-ignore
 const B2B_IV = /* @__PURE__ */ new Uint32Array([
@@ -1588,9 +1692,9 @@ class BLAKE2b extends BLAKE {
     }
 }
 /**
- * BLAKE2b - optimized for 64-bit platforms. JS doesn't have uint64, so it's slower than BLAKE2s.
+ * Blake2b hash function. Focuses on 64-bit platforms, but in JS speed different from Blake2s is negligible.
  * @param msg - message that would be hashed
- * @param opts - dkLen, key, salt, personalization
+ * @param opts - dkLen output length, key for MAC mode, salt, personalization
  */
 const blake2b = /* @__PURE__ */ wrapConstructorWithOpts((opts) => new BLAKE2b(opts));
 
@@ -1685,8 +1789,12 @@ function toPartialHash(hash){
     (res32[10] = hash.v5l), (res32[11] = hash.v5h);
     (res32[12] = hash.v6l), (res32[13] = hash.v6h);
     (res32[14] = hash.v7l), (res32[15] = hash.v7h);
+    // The number of bytes that are already compressed is a 64 bit number: the response of a
+    // ceremony of a power of 25 or more has more than 4 GB
+    const compressed = hash.length - hash.pos;
+    res32[16] = compressed % 0x100000000;
+    res32[17] = Math.floor(compressed / 0x100000000);
     res32[18] = hash.pos;
-    res32[16] = hash.length-hash.pos;
     return res;
 }
 
@@ -1720,6 +1828,33 @@ async function sha256digest(data) {
         const buffer = await globalThis.crypto.subtle.digest("SHA-256", data.buffer);
         return new Uint8Array(buffer);
     }
+}
+
+/**
+ * A blake2b hasher of 64 bytes, to hash a lot of data. In Node.js it is the hasher of the crypto
+ * module, about 25 times faster than the JavaScript one. It only has update and digest: a hasher
+ * whose state is cloned or stored in a file must be created with blake2b.create.
+ */
+function createFastBlake2b() {
+    return blake2b.create({ dkLen: 64 });
+}
+
+/**
+ * Returns a buffer with n copies of buff, one after the other
+ * @param {Uint8Array} buff
+ * @param {number} n
+ */
+function repeatBuffer(buff, n) {
+    const res = new Uint8Array(buff.byteLength * n);
+    if (res.byteLength == 0) return res;
+    res.set(buff);
+    let filled = buff.byteLength;
+    while (filled < res.byteLength) {
+        const len = Math.min(filled, res.byteLength - filled);
+        res.copyWithin(filled, 0, len);
+        filled += len;
+    }
+    return res;
 }
 
 /**
@@ -1792,6 +1927,19 @@ function byteArray2hex(byteArray) {
     }).join("");
 }
 
+// Checks that o is an array of n native BigInts.
+// It is used to validate the public signals after unstringifyBigInts, that only converts the strings
+// with a canonical decimal or hexadecimal number. Any other value must be rejected, because it would
+// not be parsed in the same way by the range check, by the encoding and by the application.
+function isBigIntArray(o, n) {
+    if (!Array.isArray(o) || o.length != n) return false;
+    // Check every index, because every() skips the empty slots of a sparse array
+    for (let i = 0; i < n; i++) {
+        if (typeof o[i] !== "bigint") return false;
+    }
+    return true;
+}
+
 function stringifyBigIntsWithField(Fr, o) {
     if (o instanceof Uint8Array)  {
         return Fr.toString(o);
@@ -1808,6 +1956,121 @@ function stringifyBigIntsWithField(Fr, o) {
         return o.toString(10);
     } else {
         return o;
+    }
+}
+
+/*
+    Checks that a binary file (ptau, zkey, r1cs, wtns) has all the sections that it declares.
+
+    A file that is not complete, for example because its download was cut, makes a command read out
+    of the file, and in a file of the file system that read never ends. This function reads only what
+    the file has, and throws an error if a section is not complete.
+*/
+async function assertCompleteBinFile(fileName) {
+    // In the browser a file name is an URL: the file would be downloaded twice, and it is read from
+    // memory, where a read out of the file is an error
+    if ((typeof fileName === "string")) return;
+
+    const fd = await readExisting(fileName);
+    try {
+        const notComplete = () => new Error(`${typeof fileName === "string" ? fileName : "File"}: The file is not complete. It is smaller than its sections`);
+
+        // The type (4 bytes), the version (4 bytes) and the number of sections (4 bytes)
+        if (fd.totalSize < 12) throw notComplete();
+        const nSections = await fd.readULE32(8);
+
+        // Every section has its id (4 bytes), its size (8 bytes) and its content
+        let pos = 12;
+        for (let i=0; i<nSections; i++) {
+            if (pos + 12 > fd.totalSize) throw notComplete();
+            pos += 12 + await fd.readULE64(pos + 4);
+            if (pos > fd.totalSize) throw notComplete();
+        }
+    } finally {
+        await fd.close();
+    }
+}
+
+/*
+    Runs fn and, if it fails, closes the files that fn has open and removes the ones that it created,
+    so that a partial output is not left behind. The error of fn is thrown again.
+
+    fn receives an object to register its files. Both functions return the same fd:
+        files.input(fd):  A file that fn reads. It is closed.
+        files.output(fd): A file that fn creates. It is closed and removed.
+
+    Only the registered files are touched: a file that fn did not get to create is not removed.
+
+    The files must be closed because Node.js throws an uncaught error when the garbage collector finds
+    a file that was left open (Node.js 26 does. Node.js 24 only warns).
+*/
+async function cleanFilesOnError(fn) {
+    const inputs = [];
+    const outputs = [];
+    const files = {
+        input: (fd) => {
+            inputs.push(fd);
+            return fd;
+        },
+        output: (fd) => {
+            outputs.push(fd);
+            return fd;
+        },
+    };
+    try {
+        return await fn(files);
+    } catch (err) {
+        for (let i=0; i<inputs.length; i++) {
+            await closeFile(inputs[i]);
+        }
+        for (let i=0; i<outputs.length; i++) {
+            await discardFile(outputs[i]);
+        }
+        throw err;
+    }
+}
+
+/*
+    Runs fn and then closes the files that fn has open, also when fn returns early or fails.
+
+    fn receives a function to register each file that it opens: opened(fd) returns the same fd.
+    A file that fn closed itself is not a problem.
+*/
+async function closeFilesWhenDone(fn) {
+    const fds = [];
+    try {
+        return await fn((fd) => {
+            fds.push(fd);
+            return fd;
+        });
+    } finally {
+        for (let i=0; i<fds.length; i++) {
+            await closeFile(fds[i]);
+        }
+    }
+}
+
+// Closes a file. It does not throw: the error to report is the one that caused the cleaning.
+async function closeFile(fd) {
+    try {
+        await fd.close();
+    } catch (err) {
+        // The file is already closed
+    }
+}
+
+// Closes a file and removes it. It does not throw either.
+async function discardFile(fd) {
+    try {
+        await fd.discard();
+    } catch (err) {
+        // The file can not be closed (it is already closed or a write failed), but it can still be removed.
+        // Only the files of the file system have a name. In the browser there is no file system.
+        try {
+            if (fd.fileName && fs.promises) await fs.promises.unlink(fd.fileName);
+        } catch (err2) {
+            // Nothing else can be done
+        }
     }
 }
 
@@ -2409,11 +2672,18 @@ async function read(fileName) {
 const {stringifyBigInts: stringifyBigInts$4} = utils;
 
 async function groth16Prove(zkeyFileName, witnessFileName, logger, options) {
+    // The files are closed also when the proof can not be made
+    return await closeFilesWhenDone((opened) => prove(opened, zkeyFileName, witnessFileName, logger, options));
+}
+
+async function prove(opened, zkeyFileName, witnessFileName, logger, options) {
     const {fd: fdWtns, sections: sectionsWtns} = await readBinFile(witnessFileName, "wtns", 2);
+    opened(fdWtns);
 
     const wtns = await readHeader(fdWtns, sectionsWtns);
 
     const {fd: fdZKey, sections: sectionsZKey} = await readBinFile(zkeyFileName, "zkey", 2);
+    opened(fdZKey);
 
     const zkey = await readHeader$1(fdZKey, sectionsZKey, undefined, options);
 
@@ -2433,6 +2703,12 @@ async function groth16Prove(zkeyFileName, witnessFileName, logger, options) {
     const Fr = curve.Fr;
     const G1 = curve.G1;
     const G2 = curve.G2;
+
+    // The proof is blinded with multiples of delta. If delta is the point at infinity the blinding has
+    // no effect and the proof reveals information about the witness.
+    if (G1.isZero(zkey.vk_delta_1) || G2.isZero(zkey.vk_delta_2)) {
+        throw new Error("vk_delta_1 or vk_delta_2 is the point at infinity. This zkey is not valid: a proof made with it would not hide the witness.");
+    }
 
     const power = log2(zkey.domainSize);
 
@@ -2830,7 +3106,23 @@ function toArray32(s, size) {
     return res;
 }
 
-/* globals WebAssembly */
+/*
+
+Copyright 2020 0KIMS association.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+
+*/
 
 async function builder(code, options) {
     let instance;
@@ -3018,7 +3310,7 @@ async function builder(code, options) {
         wc = new WitnessCalculatorCircom2(instance, sanityCheck);
     } else if (majorVersion === 1) {
         if (codeIsWebAssemblyInstance) {
-            throw new Error('Loading code from WebAssembly instance is not supported for circom version 1');
+            throw new Error("Loading code from WebAssembly instance is not supported for circom version 1");
         }
         wc = new WitnessCalculatorCircom1(memory, instance, sanityCheck);
     } else {
@@ -3089,7 +3381,7 @@ class WitnessCalculatorCircom1 {
             try {
                 this.instance.exports.getSignalOffset32(pSigOffset, 0, hMSB, hLSB);
             } catch (err) {
-                throw new Error(`Signal ${k} is not an input of the circuit.`);
+                throw new Error(`Signal ${k} is not an input of the circuit.`, { cause: err });
             }
             const sigOffset = this.getInt(pSigOffset);
             const fArr = flatArray(input[k]);
@@ -3278,7 +3570,7 @@ class WitnessCalculatorCircom2 {
                     input_counter++;
                 } catch (err) {
                     // console.log(`After adding signal ${i} of ${k}`)
-                    throw new Error(err);
+                    throw new Error(err, { cause: err });
                 }
             }
 
@@ -3448,6 +3740,93 @@ async function groth16FullProve(_input, wasmFile, zkeyFileName, logger, wtnsCalc
 }
 
 /*
+    Copyright 2018 0KIMS association.
+
+    This file is part of snarkJS.
+
+    snarkJS is a free software: you can redistribute it and/or modify it
+    under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    snarkJS is distributed in the hope that it will be useful, but WITHOUT
+    ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+    or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public
+    License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with snarkJS. If not, see <https://www.gnu.org/licenses/>.
+*/
+
+// The verifiers only accept one representation of each value of a proof and of each public
+// signal. Otherwise there would be different proofs, or different public signals, that are
+// the same for the verifier (aliases):
+//
+//   - An element of a field must be reduced: an integer in the range [0, field size).
+//     A value plus the field size is the same element of the field.
+//
+//   - A point must be given in affine coordinates ([x, y, 1]) with reduced coordinates, or be
+//     the point at infinity ([0, 1, 0]). The same point has many projective coordinates.
+//
+//   - A point must be in the curve and in the subgroup of order r. A point of the curve that
+//     is not in that subgroup can pair as a point of the subgroup does.
+//
+// The functions of this file check the values as they are received, before they are
+// converted to elements of the field or to points, as the conversion reduces them.
+
+function toInteger(value) {
+    if (typeof value === "bigint") return value;
+    if ((typeof value === "number") && Number.isSafeInteger(value)) return Scalar.e(value);
+    return null;
+}
+
+// True if value is a reduced element of a field of the given size
+function isReduced(value, fieldSize) {
+    const v = toInteger(value);
+    return (v !== null) && Scalar.geq(v, 0) && Scalar.lt(v, fieldSize);
+}
+
+// True if value is a reduced element of the scalar field of the curve
+function isValidScalar(curve, value) {
+    return isReduced(value, curve.r);
+}
+
+// True if P is the representation that the verifiers accept of a point of the group G
+// (curve.G1 or curve.G2): [x, y, 1], or [0, 1, 0] for the point at infinity.
+// The coordinates of a point of G2 have two coefficients: [[x0, x1], [y0, y1], [1, 0]]
+function isValidPoint(curve, G, P) {
+    if (!Array.isArray(P) || P.length != 3) return false;
+
+    const nCoefs = (G === curve.G2) ? 2 : 1;
+
+    const coordinates = [];
+    for (let i = 0; i < 3; i++) {
+        const coefs = (nCoefs == 1) ? [P[i]] : P[i];
+        if (!Array.isArray(coefs) || coefs.length != nCoefs) return false;
+        for (let j = 0; j < nCoefs; j++) {
+            if (!isReduced(coefs[j], curve.q)) return false;
+        }
+        coordinates.push(coefs.map(toInteger));
+    }
+
+    const isZero = (coefs) => coefs.every((c) => Scalar.isZero(c));
+    const isOne = (coefs) => Scalar.eq(coefs[0], 1) && isZero(coefs.slice(1));
+
+    const [x, y, z] = coordinates;
+
+    // The point at infinity
+    if (isZero(z)) return isZero(x) && isOne(y);
+
+    if (!isOne(z)) return false;
+
+    const point = G.fromObject(P);
+
+    if (!G.isValid(point)) return false;
+
+    return G.isZero(G.timesScalar(point, curve.r));
+}
+
+/*
     Copyright 2018 0kims association.
 
     This file is part of snarkjs.
@@ -3481,14 +3860,15 @@ async function groth16Verify(_vk_verifier, _publicSignals, _proof, logger) {
 
     const curve = await getCurveFromName(vk_verifier.curve);
 
-    const IC0 = curve.G1.fromObject(vk_verifier.IC[0]);
-    const IC = new Uint8Array(curve.G1.F.n8*2 * publicSignals.length);
-    const w = new Uint8Array(curve.Fr.n8 * publicSignals.length);
-
-    if (!publicInputsAreValid$2(curve, publicSignals)) {
+    // There must be exactly one public signal for each IC point but the first one
+    if (!isBigIntArray(publicSignals, vk_verifier.IC.length - 1) || !publicInputsAreValid$2(curve, publicSignals)) {
         if (logger) logger.error("Public inputs are not valid.");
         return false;
     }
+
+    const IC0 = curve.G1.fromObject(vk_verifier.IC[0]);
+    const IC = new Uint8Array(curve.G1.F.n8*2 * publicSignals.length);
+    const w = new Uint8Array(curve.Fr.n8 * publicSignals.length);
 
     for (let i=0; i<publicSignals.length; i++) {
         const buffP = curve.G1.fromObject(vk_verifier.IC[i+1]);
@@ -3499,17 +3879,25 @@ async function groth16Verify(_vk_verifier, _publicSignals, _proof, logger) {
     let cpub = await curve.G1.multiExpAffine(IC, w);
     cpub = curve.G1.add(cpub, IC0);
 
-    const pi_a = curve.G1.fromObject(proof.pi_a);
-    const pi_b = curve.G2.fromObject(proof.pi_b);
-    const pi_c = curve.G1.fromObject(proof.pi_c);
-
-    if (!isWellConstructed$1(curve, {pi_a, pi_b, pi_c})) {
+    // The proof is checked as it is received, before its points are converted
+    if (!isWellConstructed$1(curve, proof)) {
         if(logger) logger.error("Proof commitments are not valid.");
         return false;
     }
 
+    const pi_a = curve.G1.fromObject(proof.pi_a);
+    const pi_b = curve.G2.fromObject(proof.pi_b);
+    const pi_c = curve.G1.fromObject(proof.pi_c);
+
     const vk_gamma_2 = curve.G2.fromObject(vk_verifier.vk_gamma_2);
     const vk_delta_2 = curve.G2.fromObject(vk_verifier.vk_delta_2);
+
+    // gamma and delta are the same point in the key of a zkey that has no phase 2 contribution, and
+    // anybody can forge proofs for it. It is a warning, and not an error, because the key may be in use.
+    if (curve.G2.eq(vk_gamma_2, vk_delta_2)) {
+        if (logger) logger.warn("SOUNDNESS WARNING: vk_gamma_2 and vk_delta_2 are equal. This verification key is insecure, the zkey likely has no phase 2 contribution. Proofs can be forged.");
+    }
+
     const vk_alpha_1 = curve.G1.fromObject(vk_verifier.vk_alpha_1);
     const vk_beta_2 = curve.G2.fromObject(vk_verifier.vk_beta_2);
 
@@ -3530,13 +3918,14 @@ async function groth16Verify(_vk_verifier, _publicSignals, _proof, logger) {
     return true;
 }
 
+// The points of the proof must be reduced, in the curve and in the subgroup of order r
 function isWellConstructed$1(curve, proof) {
     const G1 = curve.G1;
     const G2 = curve.G2;
 
-    return G1.isValid(proof.pi_a)
-        && G2.isValid(proof.pi_b)
-        && G1.isValid(proof.pi_c);
+    return isValidPoint(curve, G1, proof.pi_a)
+        && isValidPoint(curve, G2, proof.pi_b)
+        && isValidPoint(curve, G1, proof.pi_c);
 }
 
 function checkValueBelongToField$2(curve, value) {
@@ -3570,6 +3959,94 @@ function publicInputsAreValid$2(curve, publicInputs) {
     You should have received a copy of the GNU General Public License
     along with snarkJS. If not, see <https://www.gnu.org/licenses/>.
 */
+
+// Returns the Solidity verifier template for a protocol and a curve.
+//
+// Templates are keyed "<protocol>_<curve>" (for example "groth16_bls12381"), which is
+// also how the template files are named: verifier_<protocol>_<curve>.sol.ejs
+// For bn128 the old key "<protocol>" is accepted too.
+function selectVerifierTemplate(templates, protocol, curve) {
+    const key = `${protocol}_${curve}`;
+
+    if (templates && typeof templates[key] === "string") return templates[key];
+
+    if (curve === "bn128" && templates && typeof templates[protocol] === "string") {
+        return templates[protocol];
+    }
+
+    throw new Error(
+        `No Solidity verifier template for protocol ${protocol} on curve ${curve} (expected a template with key "${key}")`
+    );
+}
+
+function hex(v, nBytes) {
+    const s = Scalar.e(v).toString(16);
+    if (s.length > nBytes * 2) throw new Error("Value does not fit in " + nBytes + " bytes");
+    return s.padStart(nBytes * 2, "0");
+}
+
+function isZeroPoint(P) {
+    // Points come as [x, y, z] in affine coordinates, where z is 0 only for the point at infinity
+    const z = P[2];
+    if (Array.isArray(z)) return z.every((c) => Scalar.isZero(Scalar.e(c)));
+    return Scalar.isZero(Scalar.e(z));
+}
+
+function toWords(hexStr) {
+    return hexStr.match(/.{64}/g).map((w) => "0x" + w);
+}
+
+// The functions below encode values the way the BLS12-381 precompiles of EIP-2537 expect
+// them. A base field element is 64 bytes big endian (two 32-byte words, the first one with
+// its 16 top bytes set to zero) and the point at infinity is encoded as all zeros.
+
+// 32-byte word
+function word(v) {
+    return "0x" + hex(v, 32);
+}
+
+// G1 point: 4 words (x, y)
+function g1Words(P) {
+    if (isZeroPoint(P)) return toWords("0".repeat(4 * 64));
+    return toWords(hex(P[0], 64) + hex(P[1], 64));
+}
+
+// G2 point: 8 words (x.c0, x.c1, y.c0, y.c1)
+function g2Words(P) {
+    if (isZeroPoint(P)) return toWords("0".repeat(8 * 64));
+    return toWords(hex(P[0][0], 64) + hex(P[0][1], 64) + hex(P[1][0], 64) + hex(P[1][1], 64));
+}
+
+// Public signals of a BLS12-381 verifier call. The contracts take at least one public
+// signal: when the circuit has none, a single zero is passed.
+function publicSignalsWords(pub) {
+    if (pub.length == 0) return [word(0)];
+    return pub.map((v) => word(v));
+}
+
+// Formats a list of words as a JSON array of strings
+function wordsToArray(words) {
+    return "[" + words.map((w) => `"${w}"`).join(",") + "]";
+}
+
+/*
+    Copyright 2018 0KIMS association.
+
+    This file is part of snarkJS.
+
+    snarkJS is a free software: you can redistribute it and/or modify it
+    under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    snarkJS is distributed in the hope that it will be useful, but WITHOUT
+    ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+    or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public
+    License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with snarkJS. If not, see <https://www.gnu.org/licenses/>.
+*/
 const { unstringifyBigInts: unstringifyBigInts$8} = utils;
 
 function p256$2(n) {
@@ -3582,6 +4059,8 @@ function p256$2(n) {
 async function groth16ExportSolidityCallData(_proof, _pub) {
     const proof = unstringifyBigInts$8(_proof);
     const pub = unstringifyBigInts$8(_pub);
+
+    if (proof.curve == "bls12381") return groth16ExportSolidityCallDataBls12381(proof, pub);
 
     let inputs = "";
     for (let i=0; i<pub.length; i++) {
@@ -3596,6 +4075,15 @@ async function groth16ExportSolidityCallData(_proof, _pub) {
         `[${inputs}]`;
 
     return S;
+}
+
+// In BLS12-381 a coordinate does not fit in a word. Points are encoded as the precompiles
+// of EIP-2537 take them: A and C are 4 words each and B is 8 words (x.c0, x.c1, y.c0, y.c1)
+function groth16ExportSolidityCallDataBls12381(proof, pub) {
+    return wordsToArray(g1Words(proof.pi_a)) + "," +
+        wordsToArray(g2Words(proof.pi_b)) + "," +
+        wordsToArray(g1Words(proof.pi_c)) + "," +
+        wordsToArray(publicSignalsWords(pub));
 }
 
 /*
@@ -4001,10 +4489,16 @@ async function writeContributions(fd, curve, contributions) {
     fd.pos = oldPos;
 }
 
+// The points of a section are written and hashed in blocks of this number of points
+const POINTS_PER_BLOCK = 1 << 16;
+// Number of points between two messages of progress
+const POINTS_PER_LOG = 1 << 24;
+
 function calculateFirstChallengeHash(curve, power, logger) {
     if (logger) logger.debug("Calculating First Challenge Hash");
 
-    const hasher = blake2b.create({ dkLen: 64 });
+    // The challenge of a power of 28 has more than 100 GB
+    const hasher = createFastBlake2b();
 
     const vG1 = new Uint8Array(curve.G1.F.n8*2);
     const vG2 = new Uint8Array(curve.G2.F.n8*2);
@@ -4029,22 +4523,14 @@ function calculateFirstChallengeHash(curve, power, logger) {
 
     return hasher.digest();
 
+    // Hashes n times the point
     function hashBlock(buff, n) {
-        // this block size is a good compromise between speed and the maximum
-        // input size of the Blake2b update method (65,535,720 bytes).
-        const blockSize = 341000;
-        const nBlocks = Math.floor(n / blockSize);
-        const rem = n % blockSize;
-        const bigBuff = new Uint8Array(blockSize * buff.byteLength);
-        for (let i=0; i<blockSize; i++) {
-            bigBuff.set(buff, i*buff.byteLength);
-        }
-        for (let i=0; i<nBlocks; i++) {
-            hasher.update(bigBuff);
-            if (logger) logger.debug("Initial hash: " +i*blockSize);
-        }
-        for (let i=0; i<rem; i++) {
-            hasher.update(buff);
+        const blockSize = Math.min(n, POINTS_PER_BLOCK);
+        const bigBuff = repeatBuffer(buff, blockSize);
+        for (let i=0; i<n; i+=blockSize) {
+            const nPoints = Math.min(blockSize, n-i);
+            hasher.update(nPoints == blockSize ? bigBuff : bigBuff.subarray(0, nPoints*buff.byteLength));
+            if ((logger)&&((i%POINTS_PER_LOG) == 0)&&i) logger.debug(`Initial hash: ${i}/${n}`);
         }
     }
 }
@@ -4078,60 +4564,23 @@ async function keyFromBeacon(curve, challengeHash, beaconHash, numIterationsExp)
     along with snarkJS. If not, see <https://www.gnu.org/licenses/>.
 */
 
+// The file is written with big pages: its sections are written in blocks of many points
+const FILE_CACHE_SIZE = 1 << 25;
+const FILE_PAGE_SIZE = 1 << 20;
+
 async function newAccumulator(curve, power, fileName, logger) {
 
-    const fd = await createBinFile(fileName, "ptau", 1, 7);
+    const fd = await createBinFile(fileName, "ptau", 1, 7, FILE_CACHE_SIZE, FILE_PAGE_SIZE);
 
     await writePTauHeader(fd, curve, power, 0);
 
-    const buffG1 = curve.G1.oneAffine;
-    const buffG2 = curve.G2.oneAffine;
+    const nPoints = 2 ** power;
 
-    // Write tauG1
-    ///////////
-    await startWriteSection(fd, 2);
-    const nTauG1 = (2 ** power) * 2 -1;
-    for (let i=0; i< nTauG1; i++) {
-        await fd.write(buffG1);
-        if ((logger)&&((i%100000) == 0)&&i) logger.log("tauG1: " + i);
-    }
-    await endWriteSection(fd);
-
-    // Write tauG2
-    ///////////
-    await startWriteSection(fd, 3);
-    const nTauG2 = (2 ** power);
-    for (let i=0; i< nTauG2; i++) {
-        await fd.write(buffG2);
-        if ((logger)&&((i%100000) == 0)&&i) logger.log("tauG2: " + i);
-    }
-    await endWriteSection(fd);
-
-    // Write alphaTauG1
-    ///////////
-    await startWriteSection(fd, 4);
-    const nAlfaTauG1 = (2 ** power);
-    for (let i=0; i< nAlfaTauG1; i++) {
-        await fd.write(buffG1);
-        if ((logger)&&((i%100000) == 0)&&i) logger.log("alphaTauG1: " + i);
-    }
-    await endWriteSection(fd);
-
-    // Write betaTauG1
-    ///////////
-    await startWriteSection(fd, 5);
-    const nBetaTauG1 = (2 ** power);
-    for (let i=0; i< nBetaTauG1; i++) {
-        await fd.write(buffG1);
-        if ((logger)&&((i%100000) == 0)&&i) logger.log("betaTauG1: " + i);
-    }
-    await endWriteSection(fd);
-
-    // Write betaG2
-    ///////////
-    await startWriteSection(fd, 6);
-    await fd.write(buffG2);
-    await endWriteSection(fd);
+    await writeSection(2, "tauG1", "G1", nPoints*2 - 1);
+    await writeSection(3, "tauG2", "G2", nPoints);
+    await writeSection(4, "alphaTauG1", "G1", nPoints);
+    await writeSection(5, "betaTauG1", "G1", nPoints);
+    await writeSection(6, "betaG2", "G2", 1);
 
     // Contributions
     ///////////
@@ -4148,6 +4597,21 @@ async function newAccumulator(curve, power, fileName, logger) {
     if (logger) logger.info(formatHash(firstChallengeHash, "First Contribution Hash:"));
 
     return firstChallengeHash;
+
+    // Writes a section with n times the generator of the group
+    async function writeSection(idSection, sectionName, groupName, n) {
+        const buffPoint = curve[groupName].oneAffine;
+        const blockSize = Math.min(n, POINTS_PER_BLOCK);
+        const buffBlock = repeatBuffer(buffPoint, blockSize);
+
+        await startWriteSection(fd, idSection);
+        for (let i=0; i<n; i+=blockSize) {
+            const nBlock = Math.min(blockSize, n-i);
+            await fd.write(nBlock == blockSize ? buffBlock : buffBlock.subarray(0, nBlock*buffPoint.byteLength));
+            if ((logger)&&((i%POINTS_PER_LOG) == 0)&&i) logger.log(`${sectionName}: ${i}/${n}`);
+        }
+        await endWriteSection(fd);
+    }
 
 }
 
@@ -4175,7 +4639,7 @@ async function exportChallenge(pTauFilename, challengeFilename, logger) {
 
     const fdTo = await createOverride(challengeFilename);
 
-    const toHash = blake2b.create({ dkLen: 64 });
+    const toHash = createFastBlake2b();
     await fdTo.write(lastResponseHash);
     toHash.update(lastResponseHash);
 
@@ -4289,6 +4753,7 @@ async function importResponse(oldPtauFilename, contributionFilename, newPTauFile
     if(!hashIsEqual(contributionPreviousHash,lastChallengeHash))
         throw new Error("Wrong contribution. This contribution is not based on the previous hash");
 
+    // The state of this hasher is stored in the contribution (partialHash): it has to be the JavaScript one
     const hasherResponse = blake2b.create({ dkLen: 64 });
     hasherResponse.update(contributionPreviousHash);
 
@@ -4318,7 +4783,7 @@ async function importResponse(oldPtauFilename, contributionFilename, newPTauFile
     if (logger) logger.info(formatHash(hashResponse, "Contribution Response Hash imported: "));
 
     if (importPoints) {
-        const nextChallengeHasher = blake2b.create({ dkLen: 64 });
+        const nextChallengeHasher = createFastBlake2b();
         nextChallengeHasher.update(hashResponse);
 
         await hashSection(nextChallengeHasher, fdNew, "G1", 2, (2 ** power) * 2 -1, "tauG1", logger);
@@ -4603,7 +5068,7 @@ async function verify(tauFilename, logger) {
     if (!res) return false;
 
 
-    const nextContributionHasher = blake2b.create({ dkLen: 64 });
+    const nextContributionHasher = createFastBlake2b();
     nextContributionHasher.update(curContr.responseHash);
 
     // Verify powers and compute nextChallengeHash
@@ -4950,6 +5415,353 @@ async function verify(tauFilename, logger) {
 */
 
 /*
+    Tests that points of BLS12-381 belong to the subgroup of order r of their group.
+
+    The points must already be known to be points of the curve with canonical coordinates, or the
+    point at infinity (see assertValidPoints).
+
+    The generic test is r*P == 0, which costs a multiplication by a scalar of the size of r per
+    point. It is as expensive as applying a contribution to the point.
+
+    Here the test is done with the endomorphisms of the curves [1], and the scalars are
+    u^2 (127 bits) in G1 and u (64 bits) in G2, where u = -0xd201000000010000 is the parameter of
+    the curve:
+
+        r = u^4 - u^2 + 1
+        q = (u-1)^2 * r / 3 + u
+        #E(Fq)   = h1*r, with h1 = (u-1)^2 / 3        E:  y^2 = x^3 + 4
+        #E'(Fq2) = h2*r                               E': y^2 = x^3 + 4*(1+i)
+
+    G1: phi(x, y) = (beta*x, y), where beta is a primitive cube root of unity of Fq, is an
+    endomorphism of E that fulfills phi^2 + phi + 1 = 0. A point P of E is in G1 if and only if
+
+        phi(P) + u^2*P == 0
+
+      - The endomorphism phi + u^2 has degree u^4 - u^2 + 1 = r (the norm of u^2 + w in Z[w],
+        w^2 + w + 1 = 0), so its kernel has r points at most. As r is prime, the order of a point
+        of the kernel is 1 or r.
+      - -u^2 is a root of x^2 + x + 1 modulo r. For one of the two values of beta, phi multiplies
+        the points of G1 by it.
+
+    G2: psi(x, y) = (cx*conj(x), cy*conj(y)) is the endomorphism of E' that the Frobenius of E
+    gives through the twist. It fulfills psi^2 - t*psi + q = 0, with t = u + 1, and it multiplies
+    the points of G2 by q, which is u modulo r. A point P of E'(Fq2) is in G2 if and only if
+
+        psi(P) == u*P
+
+      - The endomorphism psi - u has degree q - u*t + u^2 = q - u = h1*r, so the order of a point
+        of its kernel divides h1*r. The order of a point of E'(Fq2) divides h2*r. As h1 and h2
+        have no common factor [2], the order divides r.
+
+    The constants beta, cx and cy are not written here: they are calculated from the generators
+    (see buildBls12381Params), with the checks that make them the ones of the proof.
+
+    [1] M. Scott. A note on group membership tests for G1, G2 and GT on BLS pairing-friendly
+        curves. https://eprint.iacr.org/2021/1130
+    [2] Y. El Housni, A. Guillevic, T. Piellard. Co-factor clearing and subgroup membership
+        testing on pairing-friendly curves. https://eprint.iacr.org/2022/352
+*/
+
+// The parameter of BLS12-381 is u = -BLS12381_U
+const BLS12381_U = 0xd201000000010000n;
+
+const paramsOfCurve = new WeakMap();
+
+/*
+    Returns the index of the first point of the buffer that is not in the subgroup of order r,
+    or -1 if all of them are.
+
+    buffLEM: Points of G1 or G2 of BLS12-381 in affine coordinates (little endian montgomery)
+*/
+async function findPointOutOfSubgroupBls12381(curve, groupName, buffLEM) {
+    if (curve.name != "bls12381") throw new Error("Subgroup check of bls12381: Invalid curve " + curve.name);
+
+    if (groupName == "G1") return await findPointOutOfG1(curve, buffLEM);
+    if (groupName == "G2") return await findPointOutOfG2(curve, buffLEM);
+
+    throw new Error("Subgroup check of bls12381: Invalid group " + groupName);
+}
+
+// phi(P) + u^2*P == 0, that is, u^2*P == (beta*x, -y)
+async function findPointOutOfG1(curve, buffLEM) {
+    const G = curve.G1;
+    const F = G.F;
+    const sG = F.n8*2;
+    const nPoints = buffLEM.byteLength / sG;
+    const {u2, beta} = getBls12381Params(curve);
+
+    const buffU2 = await G.batchApplyKey(buffLEM, u2, curve.Fr.one);
+
+    for (let i=0; i<nPoints; i++) {
+        const o = i*sG;
+        const expectedX = F.mul(beta, buffLEM.subarray(o, o + F.n8));
+        const expectedY = F.neg(buffLEM.subarray(o + F.n8, o + sG));
+        if (!equalBytes(buffU2, o, expectedX, 0, F.n8) || !equalBytes(buffU2, o + F.n8, expectedY, 0, F.n8)) return i;
+    }
+
+    return -1;
+}
+
+// psi(P) == u*P. As u is negative, |u|*P == -psi(P) = (cx*conj(x), -cy*conj(y))
+async function findPointOutOfG2(curve, buffLEM) {
+    const G = curve.G2;
+    const F = G.F;
+    const sG = F.n8*2;
+    const nPoints = buffLEM.byteLength / sG;
+    const {u, cx, cyNeg} = getBls12381Params(curve);
+
+    const buffU = await G.batchApplyKey(buffLEM, u, curve.Fr.one);
+
+    for (let i=0; i<nPoints; i++) {
+        const o = i*sG;
+        const expectedX = F.mul(cx, conjugate(F, buffLEM.subarray(o, o + F.n8)));
+        const expectedY = F.mul(cyNeg, conjugate(F, buffLEM.subarray(o + F.n8, o + sG)));
+        if (!equalBytes(buffU, o, expectedX, 0, F.n8) || !equalBytes(buffU, o + F.n8, expectedY, 0, F.n8)) return i;
+    }
+
+    return -1;
+}
+
+function getBls12381Params(curve) {
+    let params = paramsOfCurve.get(curve);
+    if (!params) {
+        params = buildBls12381Params(curve);
+        paramsOfCurve.set(curve, params);
+    }
+    return params;
+}
+
+/*
+    Calculates the constants of the endomorphisms from the generators of the groups, and checks
+    what the tests need to be valid. It throws an error if the curve is not the expected one.
+*/
+function buildBls12381Params(curve) {
+    const U = BLS12381_U;
+    const assert = (condition, msg) => {
+        if (!condition) throw new Error("Subgroup check of bls12381: " + msg);
+    };
+
+    // The parameters of the curve are the ones of the BLS12 family for u = -U
+    const h1 = (U + 1n)**2n / 3n;
+    const h2 = Scalar.fromRprLE(curve.G2.cofactor, 0, curve.G2.cofactor.byteLength);
+    assert(curve.r == U**4n - U**2n + 1n, "r is not the expected one");
+    assert(curve.q == h1 * curve.r - U, "q is not the expected one");
+    assert(Scalar.fromRprLE(curve.G1.cofactor, 0, curve.G1.cofactor.byteLength) == h1, "The cofactor of G1 is not the expected one");
+    assert(gcd(h1, h2) == 1n, "The cofactors of G1 and G2 have a common factor");
+
+    const F1 = curve.G1.F;
+    const F2 = curve.G2.F;
+
+    // G1: u^2*g == -phi(g) = (beta*x, -y)
+    const g1 = curve.G1.gAffine;
+    const g1U2 = curve.G1.toAffine(curve.G1.timesScalar(g1, U*U));
+    const beta = F1.div(g1U2.subarray(0, F1.n8), g1.subarray(0, F1.n8));
+    // beta is a primitive cube root of unity, so phi is an endomorphism of the curve that fulfills phi^2 + phi + 1 = 0
+    assert(F1.eq(F1.mul(F1.square(beta), beta), F1.one) && !F1.eq(beta, F1.one), "beta is not a primitive cube root of unity");
+    assert(F1.eq(g1U2.subarray(F1.n8), F1.neg(g1.subarray(F1.n8))), "phi does not multiply the points of G1 by -u^2");
+
+    // G2: |u|*g == -psi(g) = (cx*conj(x), -cy*conj(y))
+    const g2 = curve.G2.gAffine;
+    const g2U = curve.G2.toAffine(curve.G2.timesScalar(g2, U));
+    const cx = F2.div(g2U.subarray(0, F2.n8), conjugate(F2, g2.subarray(0, F2.n8)));
+    const cyNeg = F2.div(g2U.subarray(F2.n8), conjugate(F2, g2.subarray(F2.n8)));
+    // (x, y) -> (cx*conj(x), cy*conj(y)) takes the points of E' to points of E' if and only if
+    // cy^2 == cx^3 and cy^2*conj(b) == b. The maps that do it are psi and its compositions with
+    // the automorphisms of E', and psi is the only one of them that multiplies the points of G2 by u.
+    const cy2 = F2.square(cyNeg);
+    assert(F2.eq(cy2, F2.mul(F2.square(cx), cx)) && F2.eq(F2.mul(cy2, conjugate(F2, curve.G2.b)), curve.G2.b), "psi is not an endomorphism of the curve");
+
+    return {
+        u: curve.Fr.e(U),
+        u2: curve.Fr.e(U*U),
+        beta,
+        cx,
+        cyNeg,
+    };
+}
+
+// The conjugate of an element of Fq2: a + b*i -> a - b*i
+function conjugate(F2, a) {
+    return F2.op1("_conjugate", a);
+}
+
+function equalBytes(buffA, oA, buffB, oB, len) {
+    for (let i=0; i<len; i++) {
+        if (buffA[oA + i] != buffB[oB + i]) return false;
+    }
+    return true;
+}
+
+function gcd(a, b) {
+    while (b != 0n) {
+        [a, b] = [b, a % b];
+    }
+    return a;
+}
+
+/*
+    Copyright 2018 0KIMS association.
+
+    This file is part of snarkJS.
+
+    snarkJS is a free software: you can redistribute it and/or modify it
+    under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    snarkJS is distributed in the hope that it will be useful, but WITHOUT
+    ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+    or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public
+    License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with snarkJS. If not, see <https://www.gnu.org/licenses/>.
+*/
+
+/*
+    The points of a ceremony file are produced by other parties (the coordinator or the previous
+    contributors). The group operations assume that their operands are elements of the group of order r
+    and do not check it, so the points are validated before a contribution is applied to them.
+
+    This function throws an error unless every point of the buffer:
+        - Has canonical coordinates (lower than the base field modulus)
+        - Is the point at infinity or fulfills the curve equation
+        - Belongs to the subgroup of order r (only needed in the groups that have a cofactor)
+
+    buffLEM: Points in affine coordinates (little endian montgomery), as stored in the ptau and zkey files.
+*/
+async function assertValidPoints(curve, groupName, buffLEM, sectionName) {
+    const G = curve[groupName];
+    const n8 = curve.F1.n8;             // Size of a base field element
+    const sF = G.F.n8;                  // Size of a coordinate
+    const sG = sF*2;                    // Size of an affine point
+
+    if (!(buffLEM instanceof Uint8Array) || (buffLEM.byteLength % sG != 0)) {
+        throw new Error(`${sectionName}: Invalid buffer of ${groupName} points`);
+    }
+
+    const nPoints = buffLEM.byteLength / sG;
+    const qLE = new Uint8Array(n8);
+    Scalar.toRprLE(qLE, 0, curve.q, n8);
+
+    for (let i=0; i<nPoints; i++) {
+        const o = i*sG;
+        for (let c=o; c<o+sG; c+=n8) {
+            if (!isLowerThan(buffLEM, c, qLE)) {
+                throw new Error(`${sectionName}: Point ${i} is not valid. It has a non canonical coordinate`);
+            }
+        }
+        const P = buffLEM.subarray(o, o+sG);
+        if (!G.op1Bool("_isZeroAffine", P) && !G.op1Bool("_inCurveAffine", P)) {
+            throw new Error(`${sectionName}: Point ${i} is not valid. It is not in the curve`);
+        }
+    }
+
+    if (G.cofactor && curve.name == "bls12381") {
+        // This curve has tests that need much shorter multiplications than the one by r
+        const i = await findPointOutOfSubgroupBls12381(curve, groupName, buffLEM);
+        if (i >= 0) {
+            throw new Error(`${sectionName}: Point ${i} is not valid. It is not in the subgroup of order r`);
+        }
+    } else if (G.cofactor) {
+        // A point P of the curve is in the subgroup of order r if r*P == 0, that is, if (r-1)*P == -P.
+        // r-1 is the element -1 of Fr, so the multiplication can be done in parallel with batchApplyKey.
+        const buffNeg = await G.batchApplyKey(buffLEM, curve.Fr.negone, curve.Fr.one);
+        for (let i=0; i<nPoints; i++) {
+            if (!isNegatedPoint(buffLEM, buffNeg, i*sG, sF, n8, qLE)) {
+                throw new Error(`${sectionName}: Point ${i} is not valid. It is not in the subgroup of order r`);
+            }
+        }
+    }
+}
+
+// Checks that the little endian integer of buff at offset o is lower than qLE
+function isLowerThan(buff, o, qLE) {
+    for (let i=qLE.length-1; i>=0; i--) {
+        if (buff[o+i] < qLE[i]) return true;
+        if (buff[o+i] > qLE[i]) return false;
+    }
+    return false;
+}
+
+// Checks that the affine point of buffNeg at offset o is the negation of the one of buffP: (x, y) -> (x, -y)
+function isNegatedPoint(buffP, buffNeg, o, sF, n8, qLE) {
+    for (let i=o; i<o+sF; i++) {
+        if (buffP[i] != buffNeg[i]) return false;
+    }
+    // The y coordinates are opposite if each of their base field elements are both zero or add up to q
+    for (let c=o+sF; c<o+2*sF; c+=n8) {
+        let carry = 0;
+        let nonZero = 0;
+        let addUpToQ = true;
+        for (let i=0; i<n8; i++) {
+            const s = buffP[c+i] + buffNeg[c+i] + carry;
+            nonZero |= s;
+            if ((s & 0xFF) != qLE[i]) addUpToQ = false;
+            carry = s >> 8;
+        }
+        if (nonZero && !(addUpToQ && carry == 0)) return false;
+    }
+    return true;
+}
+
+/*
+    The points of a challenge file are in affine coordinates, big endian and not in montgomery form
+    (uncompressed). The conversion to montgomery reduces the coordinates, so assertValidPoints, that runs
+    after it, can not see if they were canonical. They are checked here, before the conversion.
+
+    This function throws an error unless every point of the buffer is one of:
+        - A point with canonical coordinates (lower than the base field modulus)
+        - The point at infinity with its flag, as other implementations write it: the first byte is 0x40
+          and the rest of the bytes are zero
+
+    snarkjs writes the point at infinity with all the bytes set to zero, which fulfills the first rule.
+
+    buffU: Points in affine coordinates (big endian, not montgomery), as stored in the challenge files.
+*/
+function assertCanonicalUncompressedPoints(curve, groupName, buffU, sectionName) {
+    const G = curve[groupName];
+    const n8 = curve.F1.n8;             // Size of a base field element
+    const sG = G.F.n8*2;                // Size of an affine point
+
+    if (!(buffU instanceof Uint8Array) || (buffU.byteLength % sG != 0)) {
+        throw new Error(`${sectionName}: Invalid buffer of ${groupName} points`);
+    }
+
+    const nPoints = buffU.byteLength / sG;
+    const qBE = new Uint8Array(n8);
+    Scalar.toRprBE(qBE, 0, curve.q, n8);
+
+    for (let i=0; i<nPoints; i++) {
+        const o = i*sG;
+        let canonical = true;
+        if (buffU[o] & 0x40) {
+            // The flag of the point at infinity: nothing else can be set
+            canonical = (buffU[o] == 0x40);
+            for (let j=o+1; j<o+sG; j++) {
+                if (buffU[j] != 0) canonical = false;
+            }
+        } else {
+            for (let c=o; c<o+sG; c+=n8) {
+                if (!isLowerThanBE(buffU, c, qBE)) canonical = false;
+            }
+        }
+        if (!canonical) {
+            throw new Error(`${sectionName}: Point ${i} is not valid. It has a non canonical coordinate`);
+        }
+    }
+}
+
+// Checks that the big endian integer of buff at offset o is lower than qBE
+function isLowerThanBE(buff, o, qBE) {
+    for (let i=0; i<qBE.length; i++) {
+        if (buff[o+i] < qBE[i]) return true;
+        if (buff[o+i] > qBE[i]) return false;
+    }
+    return false;
+}
+
+/*
     This function creates a new section in the fdTo file with id idSection.
     It multiplies the points in fdFrom by first, first*inc, first*inc^2, ....
     nPoint Times.
@@ -4971,6 +5783,7 @@ async function applyKeyToSection(fdOld, sections, fdNew, idSection, curve, group
         const n= Math.min(nPoints - i, MAX_CHUNK_SIZE);
         let buff;
         buff = await fdOld.read(n*sG);
+        await assertValidPoints(curve, groupName, buff, sectionName);
         buff = await G.batchApplyKey(buff, t, inc);
         await fdNew.write(buff);
         t = curve.Fr.mul(t, curve.Fr.exp(inc, n));
@@ -4991,7 +5804,9 @@ async function applyKeyToChallengeSection(fdOld, fdNew, responseHasher, curve, g
         if (logger) logger.debug(`Applying key ${sectionName}: ${i}/${nPoints}`);
         const n= Math.min(nPoints-i, chunkSize );
         const buffInU = await fdOld.read(n * sG);
+        assertCanonicalUncompressedPoints(curve, groupName, buffInU, sectionName);
         const buffInLEM = await G.batchUtoLEM(buffInU);
+        await assertValidPoints(curve, groupName, buffInLEM, sectionName);
         const buffOutLEM = await G.batchApplyKey(buffInLEM, t, inc);
         let buffOut;
         if (formatOut == "COMPRESSED") {
@@ -5026,7 +5841,12 @@ async function applyKeyToChallengeSection(fdOld, fdNew, responseHasher, curve, g
 */
 
 async function challengeContribute(curve, challengeFilename, responseFileName, entropy, logger) {
-    const fdFrom = await readExisting(challengeFilename);
+    // If the contribution fails, the files are closed and the response file is removed
+    return await cleanFilesOnError((files) => applyContribution$3(files, curve, challengeFilename, responseFileName, entropy, logger));
+}
+
+async function applyContribution$3(files, curve, challengeFilename, responseFileName, entropy, logger) {
+    const fdFrom = files.input(await readExisting(challengeFilename));
 
 
     const sG1 = curve.F1.n64*8*2;
@@ -5044,10 +5864,10 @@ async function challengeContribute(curve, challengeFilename, responseFileName, e
 
     const rng = await getRandomRng(entropy);
 
-    const fdTo = await createOverride(responseFileName);
+    const fdTo = files.output(await createOverride(responseFileName));
 
     // Calculate the hash
-    const challengeHasher = blake2b.create({ dkLen: 64 });
+    const challengeHasher = createFastBlake2b();
     for (let i=0; i<fdFrom.totalSize; i+= fdFrom.pageSize) {
         if (logger) logger.debug(`Hashing challenge ${i}/${fdFrom.totalSize}`);
         const s = Math.min(fdFrom.totalSize - i, fdFrom.pageSize);
@@ -5073,7 +5893,7 @@ async function challengeContribute(curve, challengeFilename, responseFileName, e
         });
     }
 
-    const responseHasher = blake2b.create({ dkLen: 64 });
+    const responseHasher = createFastBlake2b();
 
     await fdTo.write(challengeHash);
     responseHasher.update(challengeHash);
@@ -5162,6 +5982,7 @@ async function beacon$1(oldPtauFilename, newPTauFilename, name,  beaconHashStr,n
 
     curContribution.key = await keyFromBeacon(curve, lastChallengeHash, beaconHash, numIterationsExp);
 
+    // The state of this hasher is stored in the contribution (partialHash): it has to be the JavaScript one
     const responseHasher = blake2b.create({ dkLen: 64 });
     responseHasher.update(lastChallengeHash);
 
@@ -5193,7 +6014,7 @@ async function beacon$1(oldPtauFilename, newPTauFilename, name,  beaconHashStr,n
 
     if (logger) logger.info(formatHash(hashResponse, "Contribution Response Hash imported: "));
 
-    const nextChallengeHasher = blake2b.create({ dkLen: 64 });
+    const nextChallengeHasher = createFastBlake2b();
     nextChallengeHasher.update(hashResponse);
 
     await hashSection(fdNew, "G1", 2, (2 ** power) * 2 -1, "tauG1", logger);
@@ -5301,8 +6122,14 @@ async function beacon$1(oldPtauFilename, newPTauFilename, name,  beaconHashStr,n
 */
 
 async function contribute(oldPtauFilename, newPTauFilename, name, entropy, logger) {
+    // If the contribution fails, the files are closed and the new file is removed
+    return await cleanFilesOnError((files) => applyContribution$2(files, oldPtauFilename, newPTauFilename, name, entropy, logger));
+}
+
+async function applyContribution$2(files, oldPtauFilename, newPTauFilename, name, entropy, logger) {
 
     const {fd: fdOld, sections} = await readBinFile(oldPtauFilename, "ptau", 1);
+    files.input(fdOld);
     const {curve, power, ceremonyPower} = await readPTauHeader(fdOld, sections);
     if (power != ceremonyPower) {
         if (logger) logger.error("This file has been reduced. You cannot contribute into a reduced file.");
@@ -5333,10 +6160,11 @@ async function contribute(oldPtauFilename, newPTauFilename, name, entropy, logge
     curContribution.key = createPTauKey(curve, lastChallengeHash, rng);
 
 
+    // The state of this hasher is stored in the contribution (partialHash): it has to be the JavaScript one
     const responseHasher = blake2b.create({ dkLen: 64 });
     responseHasher.update(lastChallengeHash);
 
-    const fdNew = await createBinFile(newPTauFilename, "ptau", 1, 7);
+    const fdNew = files.output(await createBinFile(newPTauFilename, "ptau", 1, 7));
     await writePTauHeader(fdNew, curve, power);
 
     const startSections = [];
@@ -5364,7 +6192,7 @@ async function contribute(oldPtauFilename, newPTauFilename, name, entropy, logge
 
     if (logger) logger.info(formatHash(hashResponse, "Contribution Response Hash imported: "));
 
-    const nextChallengeHasher = blake2b.create({ dkLen: 64 });
+    const nextChallengeHasher = createFastBlake2b();
     nextChallengeHasher.update(hashResponse);
 
     await hashSection(fdNew, "G1", 2, (2 ** power) * 2 -1, "tauG1");
@@ -5402,6 +6230,7 @@ async function contribute(oldPtauFilename, newPTauFilename, name, entropy, logge
             if (logger) logger.debug(`processing: ${sectionName}: ${i}/${NPoints}`);
             const n= Math.min(NPoints-i, chunkSize );
             const buffIn = await fdOld.read(n * sG);
+            await assertValidPoints(curve, groupName, buffIn, sectionName);
             const buffOutLEM = await G.batchApplyKey(buffIn, t, inc);
 
             /* Code to test the case where we don't have the 2^m-2 component
@@ -5475,10 +6304,14 @@ async function contribute(oldPtauFilename, newPTauFilename, name, entropy, logge
 
 async function preparePhase2(oldPtauFilename, newPTauFilename, logger) {
 
+    // Each power is read and written in one buffer, of tens of gigabytes in the big
+    // ceremonies. With the pages of 8 KiB that fastfile uses by default such a buffer is
+    // millions of pages: more than a read can load at once, with memory of the heap for
+    // each of them. With pages of 16 MiB, the ones of zkey new, it is a few thousand
     const {fd: fdOld, sections} = await readBinFile(oldPtauFilename, "ptau", 1);
     const {curve, power} = await readPTauHeader(fdOld, sections);
 
-    const fdNew = await createBinFile(newPTauFilename, "ptau", 1, 11);
+    const fdNew = await createBinFile(newPTauFilename, "ptau", 1, 11, 1<<22, 1<<24);
     await writePTauHeader(fdNew, curve, power);
 
     await copySection(fdOld, sections, fdNew, 2);
@@ -5673,10 +6506,13 @@ async function truncate(ptauFilename, template, logger) {
 
 async function convert(oldPtauFilename, newPTauFilename, logger) {
 
+    // As in prepare phase2: each power of tauG1 is read and written in one buffer, so
+    // the files are opened with pages of 16 MiB and not with the ones of 8 KiB that
+    // fastfile uses by default
     const {fd: fdOld, sections} = await readBinFile(oldPtauFilename, "ptau", 1);
     const {curve, power} = await readPTauHeader(fdOld, sections);
 
-    const fdNew = await createBinFile(newPTauFilename, "ptau", 1, 11);
+    const fdNew = await createBinFile(newPTauFilename, "ptau", 1, 11, 1<<22, 1<<24);
     await writePTauHeader(fdNew, curve, power);
 
     // const fdTmp = await fastFile.createOverride(newPTauFilename+ ".tmp");
@@ -5816,6 +6652,15 @@ async function convert(oldPtauFilename, newPTauFilename, logger) {
     along with snarkJS. If not, see <https://www.gnu.org/licenses/>.
 */
 
+/*
+    Exports a powers of tau file to an object that can be written as JSON.
+
+    A point is exported with its coordinates, [x, y, z], as zkey export json does. The numbers are
+    strings in base 10 and the hashes are strings in hexadecimal.
+
+    Only the sections that the file has are exported: a file that was imported without points has no
+    points, and a file has the lagrange sections only after prepare phase2.
+*/
 async function exportJson(pTauFilename, verbose) {
     const {fd, sections} = await readBinFile(pTauFilename, "ptau", 1);
 
@@ -5824,24 +6669,51 @@ async function exportJson(pTauFilename, verbose) {
     const pTau = {};
     pTau.q = curve.q;
     pTau.power = power;
-    pTau.contributions = await readContributions(fd, curve, sections);
+    pTau.contributions = (await readContributions(fd, curve, sections)).map(exportContribution);
 
-    pTau.tauG1 = await exportSection(2, "G1", (2 ** power)*2 -1, "tauG1");
-    pTau.tauG2 = await exportSection(3, "G2", (2 ** power), "tauG2");
-    pTau.alphaTauG1 = await exportSection(4, "G1", (2 ** power), "alphaTauG1");
-    pTau.betaTauG1 = await exportSection(5, "G1", (2 ** power), "betaTauG1");
-    pTau.betaG2 = await exportSection(6, "G2", 1, "betaG2");
+    if (sections[2]) pTau.tauG1 = await exportSection(2, "G1", (2 ** power)*2 -1, "tauG1");
+    if (sections[3]) pTau.tauG2 = await exportSection(3, "G2", (2 ** power), "tauG2");
+    if (sections[4]) pTau.alphaTauG1 = await exportSection(4, "G1", (2 ** power), "alphaTauG1");
+    if (sections[5]) pTau.betaTauG1 = await exportSection(5, "G1", (2 ** power), "betaTauG1");
+    if (sections[6]) pTau.betaG2 = await exportSection(6, "G2", 1, "betaG2");
 
-    pTau.lTauG1 = await exportLagrange(12, "G1", "lTauG1");
-    pTau.lTauG2 = await exportLagrange(13, "G2", "lTauG2");
-    pTau.lAlphaTauG1 = await exportLagrange(14, "G1", "lAlphaTauG2");
-    pTau.lBetaTauG1 = await exportLagrange(15, "G1", "lBetaTauG2");
+    if (sections[12]) pTau.lTauG1 = await exportLagrange(12, "G1", "lTauG1");
+    if (sections[13]) pTau.lTauG2 = await exportLagrange(13, "G2", "lTauG2");
+    if (sections[14]) pTau.lAlphaTauG1 = await exportLagrange(14, "G1", "lAlphaTauG1");
+    if (sections[15]) pTau.lBetaTauG1 = await exportLagrange(15, "G1", "lBetaTauG1");
 
     await fd.close();
 
-    return stringifyBigIntsWithField(curve.Fr, pTau);
+    return utils.stringifyBigInts(pTau);
 
 
+    function exportContribution(c) {
+        const res = {};
+        res.tauG1 = curve.G1.toObject(c.tauG1);
+        res.tauG2 = curve.G2.toObject(c.tauG2);
+        res.alphaG1 = curve.G1.toObject(c.alphaG1);
+        res.betaG1 = curve.G1.toObject(c.betaG1);
+        res.betaG2 = curve.G2.toObject(c.betaG2);
+
+        res.key = {};
+        for (const k of ["tau", "alpha", "beta"]) {
+            res.key[k] = {
+                g1_s: curve.G1.toObject(c.key[k].g1_s),
+                g1_sx: curve.G1.toObject(c.key[k].g1_sx),
+                g2_spx: curve.G2.toObject(c.key[k].g2_spx),
+            };
+        }
+
+        res.partialHash = byteArray2hex(c.partialHash);
+        res.nextChallenge = byteArray2hex(c.nextChallenge);
+        res.responseHash = byteArray2hex(c.responseHash);
+        res.type = c.type;
+        if (typeof c.name != "undefined") res.name = c.name;
+        if (typeof c.numIterationsExp != "undefined") res.numIterationsExp = c.numIterationsExp;
+        if (typeof c.beaconHash != "undefined") res.beaconHash = byteArray2hex(c.beaconHash);
+
+        return res;
+    }
 
     async function exportSection(sectionId, groupName, nPoints, sectionName) {
         const G = curve[groupName];
@@ -5852,7 +6724,7 @@ async function exportJson(pTauFilename, verbose) {
         for (let i=0; i< nPoints; i++) {
             if ((verbose)&&i&&(i%10000 == 0)) console.log(`${sectionName}: ` + i);
             const buff = await fd.read(sG);
-            res.push(G.fromRprLEM(buff, 0));
+            res.push(G.toObject(G.fromRprLEM(buff, 0)));
         }
         await endReadSection(fd);
 
@@ -5863,22 +6735,29 @@ async function exportJson(pTauFilename, verbose) {
         const G = curve[groupName];
         const sG = G.F.n8*2;
 
+        // The section has the points of the powers 0, 1, ..., lastPower: 2^(lastPower+1) - 1 points.
+        // lastPower is the power of the file, or one more in the section of tauG1 (see prepare phase2)
+        const nPointsSection = sections[sectionId][0].size / sG;
+        const lastPower = log2(nPointsSection + 1) - 1;
+        if ((2 ** (lastPower + 1)) - 1 != nPointsSection) {
+            throw new Error(`${sectionName}: Invalid size of the section`);
+        }
+
         const res = [];
         await startReadUniqueSection(fd, sections, sectionId);
-        for (let p=0; p<=power; p++) {
+        for (let p=0; p<=lastPower; p++) {
             if (verbose) console.log(`${sectionName}: Power: ${p}`);
             res[p] = [];
             const nPoints = (2 ** p);
             for (let i=0; i<nPoints; i++) {
                 if ((verbose)&&i&&(i%10000 == 0)) console.log(`${sectionName}: ${i}/${nPoints}`);
                 const buff = await fd.read(sG);
-                res[p].push(G.fromRprLEM(buff, 0));
+                res[p].push(G.toObject(G.fromRprLEM(buff, 0)));
             }
         }
-        await endReadSection(fd, true);
+        await endReadSection(fd);
         return res;
     }
-
 
 }
 
@@ -5945,11 +6824,15 @@ function r1csPrint(r1cs, syms, logger) {
             const keys = Object.keys(lc);
             keys.forEach( (k) => {
                 let name = syms.varIdx2Name[k];
-                if (name == "one") name = "1";
-
                 let vs = r1cs.curve.Fr.toString(lc[k]);
-                if (vs == "1") vs = "";  // Do not show ones
-                if (vs == "-1") vs = "-";  // Do not show ones
+                if (name == "one") {
+                    // The constant term is only its value. With a name after it, the value and the
+                    // name would read as another number.
+                    name = "";
+                } else {
+                    if (vs == "1") vs = "";  // Do not show ones
+                    if (vs == "-1") vs = "-";  // Do not show ones
+                }
                 if ((S!="")&&(vs[0]!="-")) vs = "+"+vs;
                 if (S!="") vs = " "+vs;
                 S= S + vs   + name;
@@ -6046,7 +6929,7 @@ var BigArray$3 = BigArray$2;
 const R1CS_FILE_CUSTOM_GATES_LIST_SECTION = 4;
 const R1CS_FILE_CUSTOM_GATES_USES_SECTION = 5;
 
-async function readR1csHeader(fd,sections,singleThread) {
+async function readR1csHeader(fd, sections, singleThread) {
     let options;
     if (typeof singleThread === "object") {
         options = singleThread;
@@ -6062,7 +6945,9 @@ async function readR1csHeader(fd,sections,singleThread) {
 
     const res = {};
     await startReadUniqueSection(fd, sections, 1);
+
     // Read Header
+    // n8 is the byte size of a field element
     res.n8 = await fd.readULE32();
     res.prime = await readBigInt(fd, res.n8);
 
@@ -6097,7 +6982,7 @@ async function readR1csHeader(fd,sections,singleThread) {
     return res;
 }
 
-async function readConstraints(fd,sections, r1cs, logger, loggerCtx) {
+async function readConstraints(fd, sections, r1cs, logger, loggerCtx) {
     let options;
     if (typeof logger === "object") {
         options = logger;
@@ -6113,7 +6998,7 @@ async function readConstraints(fd,sections, r1cs, logger, loggerCtx) {
     const bR1cs = await readSection(fd, sections, 2);
     let bR1csPos = 0;
     let constraints;
-    if (r1cs.nConstraints>1<<20) {
+    if (r1cs.nConstraints > 1<<20) {
         constraints = new BigArray$3();
     } else {
         constraints = [];
@@ -6140,8 +7025,9 @@ async function readConstraints(fd,sections, r1cs, logger, loggerCtx) {
         const buffUL32 = bR1cs.slice(bR1csPos, bR1csPos+4);
         bR1csPos += 4;
         const buffUL32V = new DataView(buffUL32.buffer);
+        // Number of non-zero terms in the LC
         const nIdx = buffUL32V.getUint32(0, true);
-
+        
         const buff = bR1cs.slice(bR1csPos, bR1csPos + (4+r1cs.n8)*nIdx );
         bR1csPos += (4+r1cs.n8)*nIdx;
         const buffV = new DataView(buff.buffer);
@@ -6257,11 +7143,29 @@ async function readR1cs(fileName, loadConstraints, loadMap, singleThread, logger
 
     const {fd, sections} = await readBinFile(fileName, "r1cs", 1);
 
-    const res = await readR1csFd(fd, sections, options);
+    let res;
+    try {
+        res = await readR1csFd(fd, sections, options);
+    } catch (err) {
+        await closeAfterError(fd);
+        throw err;
+    }
 
     await fd.close();
 
     return res;
+}
+
+// Closes a file that this module opened, when what it was doing with it has failed. The
+// caller does not have the file, so it can not close it. A file that is left open is
+// closed when the garbage collector finds it: Node.js 24 warns about it, and Node.js 26
+// throws an error that is not caught
+async function closeAfterError(fd) {
+    try {
+        await fd.close();
+    } catch (errClose) {
+        // The error that is reported is the first one
+    }
 }
 
 async function readCustomGatesListSection(fd, sections, res) {
@@ -6279,7 +7183,8 @@ async function readCustomGatesListSection(fd, sections, res) {
         let buff = await fd.read(res.n8 * numParameters);
 
         for (let j = 0; j < numParameters; j++) {
-            customGate.parameters[j] = res.F.fromRprLE(buff, j * res.n8, res.n8);        }
+            customGate.parameters[j] = res.F.fromRprLE(buff, j * res.n8, res.n8);
+        }
         customGates.push(customGate);
     }
     await endReadSection(fd);
@@ -6315,6 +7220,240 @@ async function readCustomGatesUsesSection(fd,sections, options) {
 }
 
 /*
+    Copyright 2022 iden3 association.
+
+    This file is part of snarkjs.
+
+    snarkjs is a free software: you can redistribute it and/or
+    modify it under the terms of the GNU General Public License as published by the
+    Free Software Foundation, either version 3 of the License, or (at your option)
+    any later version.
+
+    snarkjs is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+    or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+    more details.
+
+    You should have received a copy of the GNU General Public License along with
+    snarkjs. If not, see <https://www.gnu.org/licenses/>.
+*/
+
+// We export to zkey the signals and values of the a, b, c, ql, qr, qm, qo and qc
+
+// a, b and c are signals id (32-bit integers)
+// ql, qr, qm, qo and qc are field values
+
+function getFFlonkConstantConstraint(signal1, Fr) {
+    return [signal1, 0, 0, Fr.one, Fr.zero, Fr.zero, Fr.zero, Fr.zero];
+}
+
+function getFFlonkAdditionConstraint(signal1, signal2, signalOut, ql, qr, qm, qo, qc) {
+    return [signal1, signal2, signalOut, ql, qr, qm, qo, qc];
+}
+
+function getFFlonkMultiplicationConstraint(signal1, signal2, signalOut, ql, qr, qm, qo, qc, Fr) {
+    return [signal1, signal2, signalOut, ql, qr, qm, qo, qc];
+}
+
+/*
+    Copyright 2022 iden3 association.
+
+    This file is part of snarkjs.
+
+    snarkjs is a free software: you can redistribute it and/or
+    modify it under the terms of the GNU General Public License as published by the
+    Free Software Foundation, either version 3 of the License, or (at your option)
+    any later version.
+
+    snarkjs is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+    or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+    more details.
+
+    You should have received a copy of the GNU General Public License along with
+    snarkjs. If not, see <https://www.gnu.org/licenses/>.
+*/
+
+const LINEAR_COMBINATION_NULLABLE = 0;
+const LINEAR_COMBINATION_CONSTANT = 1;
+const LINEAR_COMBINATION_VARIABLE = 2;
+
+class r1csConstraintProcessor {
+    constructor(Fr, fnGetConstantConstraint, fnGetAdditionConstraint, fnGetMultiplicationConstraint, logger) {
+        this.Fr = Fr;
+        this.logger = logger;
+        this.fnGetAdditionConstraint = fnGetAdditionConstraint;
+        this.fnGetMultiplicationConstraint = fnGetMultiplicationConstraint;
+    }
+
+    processR1csConstraint(settings, lcA, lcB, lcC) {
+        this.normalizeLinearCombination(lcA);
+        this.normalizeLinearCombination(lcB);
+        this.normalizeLinearCombination(lcC);
+
+        const lctA = this.getLinearCombinationType(lcA);
+        const lctB = this.getLinearCombinationType(lcB);
+
+        if ((lctA === LINEAR_COMBINATION_NULLABLE) || (lctB === LINEAR_COMBINATION_NULLABLE)) {
+            return this.processR1csAdditionConstraint(settings, lcC);
+        } else if (lctA === LINEAR_COMBINATION_CONSTANT) {
+            const lcCC = this.joinLinearCombinations(lcB, lcC, lcA[0]);
+            return this.processR1csAdditionConstraint(settings, lcCC);
+        } else if (lctB === LINEAR_COMBINATION_CONSTANT) {
+            const lcCC = this.joinLinearCombinations(lcA, lcC, lcB[0]);
+            return this.processR1csAdditionConstraint(settings, lcCC);
+        } else {
+            return this.processR1csMultiplicationConstraint(settings, lcA, lcB, lcC);
+        }
+    }
+
+    getLinearCombinationType(linCom) {
+        // let k = this.Fr.zero;
+        //
+        // const signalIds = Object.keys(linCom);
+        // for (let i = 0; i < signalIds.length; i++) {
+        //     if (signalIds[i] === "0") {
+        //         k = this.Fr.add(k, linCom[signalIds[i]]);
+        //     } else {
+        //         return LINEAR_COMBINATION_VARIABLE;
+        //     }
+        // }
+        //
+        // if (!this.Fr.eq(k, this.Fr.zero)) return LINEAR_COMBINATION_CONSTANT;
+        //
+        // return LINEAR_COMBINATION_NULLABLE;
+
+        let k = this.Fr.zero;
+        let n = 0;
+        const ss = Object.keys(linCom);
+        for (let i = 0; i < ss.length; i++) {
+            if (linCom[ss[i]] == 0n) {
+                delete linCom[ss[i]];
+            } else if (ss[i] == 0) {
+                k = this.Fr.add(k, linCom[ss[i]]);
+            } else {
+                n++;
+            }
+        }
+        if (n > 0) return LINEAR_COMBINATION_VARIABLE;
+        if (!this.Fr.isZero(k)) return LINEAR_COMBINATION_CONSTANT;
+        return LINEAR_COMBINATION_NULLABLE;
+    }
+
+    normalizeLinearCombination(linCom) {
+        const signalIds = Object.keys(linCom);
+        for (let i = 0; i < signalIds.length; i++) {
+            if (this.Fr.isZero(linCom[signalIds[i]])) delete linCom[signalIds[i]];
+        }
+
+        return linCom;
+    }
+
+    joinLinearCombinations(linCom1, linCom2, k) {
+        const res = {};
+
+        for (let s in linCom1) {
+            if (typeof res[s] == "undefined") {
+                res[s] = this.Fr.mul(k, linCom1[s]);
+            } else {
+                res[s] = this.Fr.add(res[s], this.Fr.mul(k, linCom1[s]));
+            }
+        }
+
+        for (let s in linCom2) {
+            const val = this.Fr.neg(linCom2[s]);
+            if (typeof res[s] == "undefined") {
+                res[s] = val;
+            } else {
+                res[s] = this.Fr.add(res[s], val);
+            }
+        }
+
+        return this.normalizeLinearCombination(res);
+    }
+
+    reduceCoefs(settings, constraintsArr, additionsArr, linCom, maxC) {
+        const res = {
+            k: this.Fr.zero,
+            signals: [],
+            coefs: []
+        };
+        const cs = [];
+
+        for (let signalId in linCom) {
+            if (signalId == 0) {
+                res.k = this.Fr.add(res.k, linCom[signalId]);
+            } else if (linCom[signalId] != 0n) {
+                cs.push([Number(signalId), linCom[signalId]]);
+            }
+        }
+
+        while (cs.length > maxC) {
+            const c1 = cs.shift();
+            const c2 = cs.shift();
+            const so = settings.nVars++;
+
+            const constraints = this.fnGetAdditionConstraint(
+                c1[0], c2[0], so,
+                this.Fr.neg(c1[1]), this.Fr.neg(c2[1]), this.Fr.zero, this.Fr.one, this.Fr.zero);
+
+            constraintsArr.push(constraints);
+            additionsArr.push([c1[0], c2[0], c1[1], c2[1]]);
+
+            cs.push([so, this.Fr.one]);
+        }
+
+        for (let i = 0; i < cs.length; i++) {
+            res.signals[i] = cs[i][0];
+            res.coefs[i] = cs[i][1];
+        }
+
+        while (res.coefs.length < maxC) {
+            res.signals.push(0);
+            res.coefs.push(this.Fr.zero);
+        }
+
+        return res;
+    }
+
+    processR1csAdditionConstraint(settings, linCom) {
+        const constraintsArr = [];
+        const additionsArr = [];
+
+        const C = this.reduceCoefs(settings, constraintsArr, additionsArr, linCom, 3);
+
+        const constraints = this.fnGetAdditionConstraint(
+            C.signals[0], C.signals[1], C.signals[2],
+            C.coefs[0], C.coefs[1], this.Fr.zero, C.coefs[2], C.k);
+
+        constraintsArr.push(constraints);
+
+        return [constraintsArr, additionsArr];
+    }
+
+    processR1csMultiplicationConstraint(settings, lcA, lcB, lcC) {
+        const constraintsArr = [];
+        const additionsArr = [];
+
+        const A = this.reduceCoefs(settings, constraintsArr, additionsArr, lcA, 1);
+        const B = this.reduceCoefs(settings, constraintsArr, additionsArr, lcB, 1);
+        const C = this.reduceCoefs(settings, constraintsArr, additionsArr, lcC, 1);
+
+        const constraints = this.fnGetMultiplicationConstraint(
+            A.signals[0], B.signals[0], C.signals[0],
+            this.Fr.mul(A.coefs[0], B.k),
+            this.Fr.mul(A.k, B.coefs[0]),
+            this.Fr.mul(A.coefs[0], B.coefs[0]),
+            this.Fr.neg(C.coefs[0]),
+            this.Fr.sub(this.Fr.mul(A.k, B.k), C.k));
+
+        constraintsArr.push(constraints);
+
+        return [constraintsArr, additionsArr];
+    }
+}
+
+/*
     Copyright 2018 0KIMS association.
 
     This file is part of snarkJS.
@@ -6336,9 +7475,17 @@ async function readCustomGatesUsesSection(fd,sections, options) {
 const bls12381r = Scalar.e("73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001", 16);
 const bn128r = Scalar.e("21888242871839275222246405745257275088548364400416034343698204186575808495617");
 
-async function r1csInfo(r1csName, logger) {
+/*
+    Prints the statistics of a circuit and returns its header.
 
-    const cir = await readR1cs(r1csName);
+    With options.checkAdditions it also counts the constraints that the circuit has in plonk and in
+    fflonk, where every r1cs constraint is turned into one or more gates. The result has them in
+    nPlonkConstraints and nPlonkAdditions, and they are the ones that the setups write in the zkey.
+*/
+async function r1csInfo(r1csName, logger, options) {
+
+    // Only the header is read: the constraints are not needed
+    const cir = await readR1cs(r1csName, {loadConstraints: false, loadMap: false});
 
     if (Scalar.eq(cir.prime, bn128r)) {
         if (logger) logger.info("Curve: bn-128");
@@ -6354,7 +7501,70 @@ async function r1csInfo(r1csName, logger) {
     if (logger) logger.info(`# of Labels: ${cir.nLabels}`);
     if (logger) logger.info(`# of Outputs: ${cir.nOutputs}`);
 
+    if (options && options.checkAdditions) {
+        const {nPlonkConstraints, nPlonkAdditions} = await countPlonkConstraints(r1csName, logger);
+        cir.nPlonkConstraints = nPlonkConstraints;
+        cir.nPlonkAdditions = nPlonkAdditions;
+
+        if (logger) logger.info(`# of Plonk Constraints: ${nPlonkConstraints}`);
+        if (logger) logger.info(`# of Plonk Additions: ${nPlonkAdditions}`);
+    }
+
     return cir;
+}
+
+// Counts the constraints and the additions as plonk setup and fflonk setup do
+async function countPlonkConstraints(r1csName, logger) {
+    return await closeFilesWhenDone(async (opened) => {
+        const {fd: fdR1cs, sections: sectionsR1cs} = await readBinFile(r1csName, "r1cs", 1);
+        opened(fdR1cs);
+        const r1cs = await readR1csFd(fdR1cs, sectionsR1cs, {loadConstraints: false, loadCustomGates: true});
+
+        const settings = {nVars: r1cs.nVars};
+        const r1csProcessor = new r1csConstraintProcessor(r1cs.F, getFFlonkConstantConstraint, getFFlonkAdditionConstraint, getFFlonkMultiplicationConstraint, logger);
+
+        // The setups add one constraint for every public input and output
+        let nPlonkConstraints = r1cs.nOutputs + r1cs.nPubInputs;
+        let nPlonkAdditions = 0;
+
+        const bR1cs = await readSection(fdR1cs, sectionsR1cs, 2);
+        let bR1csPos = 0;
+        for (let i = 0; i < r1cs.nConstraints; i++) {
+            if ((logger) && (i !== 0) && (i % 500000 === 0)) {
+                logger.debug(`processing r1cs constraints ${i}/${r1cs.nConstraints}`);
+            }
+            const [constraints, additions] = r1csProcessor.processR1csConstraint(settings, readLC(i), readLC(i), readLC(i));
+
+            nPlonkConstraints += constraints.length;
+            nPlonkAdditions += additions.length;
+        }
+
+        return {nPlonkConstraints, nPlonkAdditions};
+
+        function readLC(idConstraint) {
+            const lc = {};
+
+            const nIdx = new DataView(bR1cs.buffer, bR1cs.byteOffset + bR1csPos, 4).getUint32(0, true);
+            bR1csPos += 4;
+
+            const buff = bR1cs.slice(bR1csPos, bR1csPos + (4 + r1cs.n8) * nIdx);
+            bR1csPos += (4 + r1cs.n8) * nIdx;
+            const buffV = new DataView(buff.buffer);
+            for (let i = 0; i < nIdx; i++) {
+                const idx = buffV.getUint32(i * (4 + r1cs.n8), true);
+                const val = r1cs.F.fromRprLE(buff, i * (4 + r1cs.n8) + 4);
+                // The same rules as in the setups
+                if (idx >= r1cs.nVars) {
+                    throw new Error(`r1cs file is not valid. Signal ${idx} of constraint ${idConstraint} is out of range`);
+                }
+                if (typeof lc[idx] !== "undefined") {
+                    throw new Error(`r1cs file is not valid. Signal ${idx} is repeated in a linear combination of constraint ${idConstraint}`);
+                }
+                lc[idx] = val;
+            }
+            return lc;
+        }
+    });
 }
 
 /*
@@ -6635,9 +7845,9 @@ async function wtnsCheck(r1csFilename, wtnsFilename, logger) {
         }
 
         //Read the three linear combinations of the constraint where A * B - C = 0
-        const lcA = readLC();
-        const lcB = readLC();
-        const lcC = readLC();
+        const lcA = readLC(i);
+        const lcB = readLC(i);
+        const lcC = readLC(i);
 
         // Evaluate the linear combinations
         const evalA = EvaluateLinearCombination(lcA);
@@ -6680,7 +7890,7 @@ async function wtnsCheck(r1csFilename, wtnsFilename, logger) {
         return res;
     }
 
-    function readLC() {
+    function readLC(c) {
         const lc = {};
 
         const buffUL32 = bR1cs.slice(bR1csPos, bR1csPos + 4);
@@ -6694,6 +7904,13 @@ async function wtnsCheck(r1csFilename, wtnsFilename, logger) {
         for (let i = 0; i < nIdx; i++) {
             const idx = buffV.getUint32(i * (4 + r1cs.n8), true);
             const val = r1cs.F.fromRprLE(buff, i * (4 + r1cs.n8) + 4);
+            // A signal repeated in a linear combination is not read in the same way by all the tools
+            if (idx >= r1cs.nVars) {
+                throw new Error(`r1cs file is not valid. Signal ${idx} of constraint ${c} is out of range`);
+            }
+            if (typeof lc[idx] !== "undefined") {
+                throw new Error(`r1cs file is not valid. Signal ${idx} is repeated in a linear combination of constraint ${c}`);
+            }
             lc[idx] = val;
         }
         return lc;
@@ -6857,7 +8074,10 @@ async function newZKey(r1csName, ptauName, zkeyName, logger) {
     const TAU_G2 = 1;
     const ALPHATAU_G1 = 2;
     const BETATAU_G1 = 3;
-    const csHasher = blake2b.create({ dkLen: 64 });
+    const csHasher = createFastBlake2b();
+
+    // The powers of tau are read by position: a file that is not complete can not be used
+    await assertCompleteBinFile(ptauName);
 
     const {fd: fdPTau, sections: sectionsPTau} = await readBinFile(ptauName, "ptau", 1);
     const {curve, power} = await readPTauHeader(fdPTau, sectionsPTau);
@@ -7033,12 +8253,27 @@ async function newZKey(r1csName, ptauName, zkeyName, logger) {
             return buffV.getUint32(0, true);
         }
 
+        // A signal repeated in a linear combination is not read in the same way by all the tools
+        const lcSignals = new Set();
+        function r1cs_readSignal(c) {
+            const s = r1cs_readULE32();
+            if (s >= r1cs.nVars) {
+                throw new Error(`r1cs file is not valid. Signal ${s} of constraint ${c} is out of range`);
+            }
+            if (lcSignals.has(s)) {
+                throw new Error(`r1cs file is not valid. Signal ${s} is repeated in a linear combination of constraint ${c}`);
+            }
+            lcSignals.add(s);
+            return s;
+        }
+
         const coefs = new BigArray$1();
         for (let c=0; c<r1cs.nConstraints; c++) {
             if ((logger)&&(c%10000 == 0)) logger.debug(`processing constraints: ${c}/${r1cs.nConstraints}`);
             const nA = r1cs_readULE32();
+            lcSignals.clear();
             for (let i=0; i<nA; i++) {
-                const s = r1cs_readULE32();
+                const s = r1cs_readSignal(c);
                 const coefp = r1csPos;
                 r1csPos += curve.Fr.n8;
 
@@ -7060,8 +8295,9 @@ async function newZKey(r1csName, ptauName, zkeyName, logger) {
             }
 
             const nB = r1cs_readULE32();
+            lcSignals.clear();
             for (let i=0; i<nB; i++) {
-                const s = r1cs_readULE32();
+                const s = r1cs_readSignal(c);
                 const coefp = r1csPos;
                 r1csPos += curve.Fr.n8;
 
@@ -7088,8 +8324,9 @@ async function newZKey(r1csName, ptauName, zkeyName, logger) {
             }
 
             const nC = r1cs_readULE32();
+            lcSignals.clear();
             for (let i=0; i<nC; i++) {
-                const s = r1cs_readULE32();
+                const s = r1cs_readSignal(c);
                 const coefp = r1csPos;
                 r1csPos += curve.Fr.n8;
 
@@ -7775,9 +9012,15 @@ const sameRatio = sameRatio$2;
 
 
 async function phase2verifyFromInit(initFileName, pTauFileName, zkeyFileName, logger) {
+    // The files are closed also when the verification stops because something does not match
+    return await closeFilesWhenDone((opened) => verifyFromInit(opened, initFileName, pTauFileName, zkeyFileName, logger));
+}
+
+async function verifyFromInit(opened, initFileName, pTauFileName, zkeyFileName, logger) {
 
     let sr;
     const {fd, sections} = await readBinFile(zkeyFileName, "zkey", 2);
+    opened(fd);
     const zkey = await readHeader$1(fd, sections, false);
     if (zkey.protocol != "groth16") {
         throw new Error("zkey file is not groth16");
@@ -7844,6 +9087,7 @@ async function phase2verifyFromInit(initFileName, pTauFileName, zkeyFileName, lo
 
 
     const {fd: fdInit, sections: sectionsInit} = await readBinFile(initFileName, "zkey", 2);
+    opened(fdInit);
     const zkeyInit = await readHeader$1(fdInit, sectionsInit, false);
 
     if (zkeyInit.protocol != "groth16") {
@@ -7971,6 +9215,10 @@ async function phase2verifyFromInit(initFileName, pTauFileName, zkeyFileName, lo
     }
     if (logger) logger.info("-------------------------");
 
+    if (mpcParams.contributions.length == 0) {
+        if (logger) logger.warn("SOUNDNESS WARNING: This zkey has no phase 2 contribution. Proofs can be forged for its verification key.");
+    }
+
     if (logger) logger.info("ZKey Ok!");
 
     return true;
@@ -8020,6 +9268,7 @@ async function phase2verifyFromInit(initFileName, pTauFileName, zkeyFileName, lo
         const sG = G.F.n8*2;
 
         const {fd: fdPTau, sections: sectionsPTau} = await readBinFile(pTauFileName, "ptau", 1);
+        opened(fdPTau);
 
         let buff_r = new BigBuffer(zkey.domainSize * zkey.n8r);
 
@@ -8209,8 +9458,14 @@ async function phase2verifyFromR1cs(r1csFileName, pTauFileName, zkeyFileName, lo
 */
 
 async function phase2contribute(zkeyNameOld, zkeyNameNew, name, entropy, logger) {
+    // If the contribution fails, the files are closed and the new file is removed
+    return await cleanFilesOnError((files) => applyContribution$1(files, zkeyNameOld, zkeyNameNew, name, entropy, logger));
+}
+
+async function applyContribution$1(files, zkeyNameOld, zkeyNameNew, name, entropy, logger) {
 
     const {fd: fdOld, sections: sections} = await readBinFile(zkeyNameOld, "zkey", 2);
+    files.input(fdOld);
     const zkey = await readHeader$1(fdOld, sections);
     if (zkey.protocol != "groth16") {
         throw new Error("zkey file is not groth16");
@@ -8218,9 +9473,13 @@ async function phase2contribute(zkeyNameOld, zkeyNameNew, name, entropy, logger)
 
     const curve = await getCurveFromQ(zkey.q);
 
+    // The delta points are multiplied by the private key, so they must be valid points of the group
+    await assertValidPoints(curve, "G1", zkey.vk_delta_1, "vk_delta_1");
+    await assertValidPoints(curve, "G2", zkey.vk_delta_2, "vk_delta_2");
+
     const mpcParams = await readMPCParams(fdOld, curve, sections);
 
-    const fdNew = await createBinFile(zkeyNameNew, "zkey", 1, 10);
+    const fdNew = files.output(await createBinFile(zkeyNameNew, "zkey", 1, 10));
 
 
     const rng = await getRandomRng(entropy);
@@ -8438,6 +9697,11 @@ async function zkeyExportJson(zkeyFileName) {
 */
 
 async function bellmanContribute(curve, challengeFilename, responseFileName, entropy, logger) {
+    // If the contribution fails, the files are closed and the response file is removed
+    return await cleanFilesOnError((files) => applyContribution(files, curve, challengeFilename, responseFileName, entropy, logger));
+}
+
+async function applyContribution(files, curve, challengeFilename, responseFileName, entropy, logger) {
     const rng = await getRandomRng(entropy);
 
     const delta = curve.Fr.fromRng(rng);
@@ -8446,18 +9710,19 @@ async function bellmanContribute(curve, challengeFilename, responseFileName, ent
     const sG1 = curve.G1.F.n8*2;
     const sG2 = curve.G2.F.n8*2;
 
-    const fdFrom = await readExisting(challengeFilename);
-    const fdTo = await createOverride(responseFileName);
+    const fdFrom = files.input(await readExisting(challengeFilename));
+    const fdTo = files.output(await createOverride(responseFileName));
 
 
     await copy(sG1); // alpha1
     await copy(sG1); // beta1
     await copy(sG2); // beta2
     await copy(sG2); // gamma2
-    const oldDelta1 = await readG1();
+    // The delta points are multiplied by the private key, so they must be valid points of the group
+    const oldDelta1 = await readValidPoint("G1", "delta1");
     const delta1 = curve.G1.timesFr(oldDelta1, delta);
     await writeG1(delta1);
-    const oldDelta2 = await readG2();
+    const oldDelta2 = await readValidPoint("G2", "delta2");
     const delta2 = curve.G2.timesFr(oldDelta2, delta);
     await writeG2(delta2);
 
@@ -8575,6 +9840,16 @@ async function bellmanContribute(curve, challengeFilename, responseFileName, ent
         return curve.G2.fromRprUncompressed(buff, 0);
     }
 
+    // Reads a point and checks that it is a valid point of the group, written in the canonical form
+    async function readValidPoint(groupName, pointName) {
+        const G = curve[groupName];
+        const buff = await fdFrom.read(G.F.n8*2);
+        assertCanonicalUncompressedPoints(curve, groupName, buff, pointName);
+        const P = G.fromRprUncompressed(buff, 0);
+        await assertValidPoints(curve, groupName, P, pointName);
+        return P;
+    }
+
     async function writeG1(P) {
         const buff = new Uint8Array(sG1);
         curve.G1.toRprUncompressed(buff, 0, P);
@@ -8641,6 +9916,12 @@ async function zkeyExportVerificationKey(zkeyName, logger) {
 async function groth16Vk(zkey, fd, sections) {
     const curve = await getCurveFromQ(zkey.q);
     const sG1 = curve.G1.F.n8 * 2;
+
+    // In a zkey that has no phase 2 contribution delta is one, so gamma and delta are the same point
+    // and anybody can forge proofs for its verification key
+    if (curve.G2.eq(zkey.vk_gamma_2, zkey.vk_delta_2)) {
+        throw new Error("SOUNDNESS ERROR: vk_gamma_2 and vk_delta_2 are equal. This zkey is insecure, it likely has no phase 2 contribution. Proofs can be forged. Run 'snarkjs zkey contribute' before exporting.");
+    }
 
     const alphaBeta = await curve.pairing(zkey.vk_alpha_1, zkey.vk_beta_2);
 
@@ -8759,6 +10040,9 @@ const {unstringifyBigInts: unstringifyBigInts$6, stringifyBigInts: stringifyBigI
 async function fflonkExportSolidityVerifier(vk, templates, logger) {
     if (logger) logger.info("FFLONK EXPORT SOLIDITY VERIFIER STARTED");
 
+    // The template depends on the protocol and on the curve of the zkey
+    let template = selectVerifierTemplate(templates, vk.protocol, vk.curve);
+
     const curve = await getCurveFromName(vk.curve);
 
     // Precompute w3_2, w4_2 and w4_3
@@ -8776,8 +10060,6 @@ async function fflonkExportSolidityVerifier(vk, templates, logger) {
         acc = curve.Fr.mul(acc, w8);
         vk["w8_" + i] = toVkey(acc);
     }
-
-    let template = templates[vk.protocol];
 
     if (logger) logger.info("FFLONK EXPORT SOLIDITY VERIFIER FINISHED");
 
@@ -8805,7 +10087,8 @@ async function exportSolidityVerifier(zKeyName, templates, logger) {
         return fflonkExportSolidityVerifier(verificationKey, templates, logger);
     }
 
-    let template = templates[verificationKey.protocol];
+    // The template depends on the protocol and on the curve of the zkey
+    let template = selectVerifierTemplate(templates, verificationKey.protocol, verificationKey.curve);
 
     return ejs.render(template, verificationKey);
 }
@@ -8867,6 +10150,9 @@ var zkey = /*#__PURE__*/Object.freeze({
 async function plonkSetup(r1csName, ptauName, zkeyName, logger) {
 
     if (globalThis.gc) {globalThis.gc();}
+
+    // The powers of tau are read by position: a file that is not complete can not be used
+    await assertCompleteBinFile(ptauName);
 
     const {fd: fdPTau, sections: sectionsPTau} = await readBinFile(ptauName, "ptau", 1);
     const {curve, power} = await readPTauHeader(fdPTau, sectionsPTau);
@@ -9431,8 +10717,17 @@ class Proof {
     }
 }
 
-// SHA3 (keccak) is based on a new design: basically, the internal state is bigger than output size.
-// It's called a sponge function.
+/**
+ * SHA3 (keccak) hash function, based on a new "Sponge function" design.
+ * Different from older hashes, the internal state is bigger than output size.
+ *
+ * Check out [FIPS-202](https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.202.pdf),
+ * [Website](https://keccak.team/keccak.html),
+ * [the differences between SHA-3 and Keccak](https://crypto.stackexchange.com/questions/15727/what-are-the-key-differences-between-the-draft-sha-3-standard-and-the-keccak-sub).
+ *
+ * Check out `sha3-addons` module for cSHAKE, k12, and others.
+ * @module
+ */
 // Various per round constants calculations
 const SHA3_PI = [];
 const SHA3_ROTL = [];
@@ -9462,7 +10757,7 @@ const [SHA3_IOTA_H, SHA3_IOTA_L] = /* @__PURE__ */ split(_SHA3_IOTA, true);
 // Left rotation (without 0, 32, 64)
 const rotlH = (h, l, s) => (s > 32 ? rotlBH(h, l, s) : rotlSH(h, l, s));
 const rotlL = (h, l, s) => (s > 32 ? rotlBL(h, l, s) : rotlSL(h, l, s));
-// Same as keccakf1600, but allows to skip some rounds
+/** `keccakf1600` internal function, additionally allows to adjust round count. */
 function keccakP(s, rounds = 24) {
     const B = new Uint32Array(5 * 2);
     // NOTE: all indices are x2 since we store state as u32 instead of u64 (bigints to slow in js)
@@ -9508,6 +10803,7 @@ function keccakP(s, rounds = 24) {
     }
     B.fill(0);
 }
+/** Keccak sponge function. */
 class Keccak extends Hash {
     // NOTE: we accept arguments in bytes instead of bits here.
     constructor(blockLen, suffix, outputLen, enableXOF = false, rounds = 24) {
@@ -9522,8 +10818,9 @@ class Keccak extends Hash {
         this.finished = false;
         this.destroyed = false;
         // Can be passed from user as dkLen
-        number(outputLen);
+        anumber(outputLen);
         // 1600 = 5x5 matrix of 64bit.  1600 bits === 200 bytes
+        // 0 < blockLen < 200
         if (0 >= this.blockLen || this.blockLen >= 200)
             throw new Error('Sha3 supports only keccak-f1600 function');
         this.state = new Uint8Array(200);
@@ -9539,7 +10836,7 @@ class Keccak extends Hash {
         this.pos = 0;
     }
     update(data) {
-        exists(this);
+        aexists(this);
         const { blockLen, state } = this;
         data = toBytes(data);
         const len = data.length;
@@ -9565,8 +10862,8 @@ class Keccak extends Hash {
         this.keccak();
     }
     writeInto(out) {
-        exists(this, false);
-        bytes(out);
+        aexists(this, false);
+        abytes(out);
         this.finish();
         const bufferOut = this.state;
         const { blockLen } = this;
@@ -9587,11 +10884,11 @@ class Keccak extends Hash {
         return this.writeInto(out);
     }
     xof(bytes) {
-        number(bytes);
+        anumber(bytes);
         return this.xofInto(new Uint8Array(bytes));
     }
     digestInto(out) {
-        output(out, this);
+        aoutput(out, this);
         if (this.finished)
             throw new Error('digest() was already called');
         this.writeInto(out);
@@ -9622,10 +10919,7 @@ class Keccak extends Hash {
     }
 }
 const gen = (suffix, blockLen, outputLen) => wrapConstructor(() => new Keccak(blockLen, suffix, outputLen));
-/**
- * keccak-256 hash function. Different from SHA3-256.
- * @param message - that would be hashed
- */
+/** keccak-256 hash function. Different from SHA3-256. */
 const keccak_256 = /* @__PURE__ */ gen(0x01, 136, 256 / 8);
 
 /*
@@ -11371,9 +12665,12 @@ async function plonk16Prove(zkeyFileName, witnessFileName, logger, options) {
         await fdZKey.readToBuffer(evaluations.QC.eval, 0, sDomain * 4, zkeySections[ZKEY_PL_QC_SECTION][0].p + sDomain);
 
         // Read Lagrange polynomials & evaluations from zkey file
-        evaluations.Lagrange = new Evaluations(new BigBuffer(sDomain * 4 * zkey.nPublic), curve, logger);
+        // L1 is always needed, also when the circuit has no public signals. Setup writes
+        // max(nPublic, 1) Lagrange polynomials for that reason.
+        const nLagrange = Math.max(zkey.nPublic, 1);
+        evaluations.Lagrange = new Evaluations(new BigBuffer(sDomain * 4 * nLagrange), curve, logger);
 
-        for (let i = 0; i < zkey.nPublic; i++) {
+        for (let i = 0; i < nLagrange; i++) {
             await fdZKey.readToBuffer(evaluations.Lagrange.eval, i * sDomain * 4, sDomain * 4, zkeySections[ZKEY_PL_LAGRANGE_SECTION][0].p + i * 5 * sDomain + sDomain);
         }
 
@@ -11820,21 +13117,22 @@ async function plonkVerify(_vk_verifier, _publicSignals, _proof, logger) {
 
     if (logger) logger.info("PLONK VERIFIER STARTED");
 
+    // The proof is checked as it is received, before its values are converted
+    if (!isWellConstructed(curve, _proof)) {
+        if (logger) logger.error("Proof commitments are not valid.");
+        return false;
+    }
+
+    if (!evaluationsAreValid$1(curve, _proof)) {
+        if (logger) logger.error("Proof evaluations are not valid");
+        return false;
+    }
+
     let proof = fromObjectProof(curve,_proof);
     vk_verifier = fromObjectVk$1(curve, vk_verifier);
 
-    if (!isWellConstructed(curve, proof)) {
-        logger.error("Proof commitments are not valid.");
-        return false;
-    }
-
-    if (publicSignals.length != vk_verifier.nPublic) {
-        if (logger) logger.error("Invalid number of public inputs");
-        return false;
-    }
-
-    if (!evaluationsAreValid$1(curve, proof)) {
-        if (logger) logger.error("Proof evaluations are not valid");
+    if (!isBigIntArray(publicSignals, vk_verifier.nPublic)) {
+        if (logger) logger.error("Public inputs are not valid.");
         return false;
     }
 
@@ -11947,17 +13245,19 @@ function fromObjectVk$1(curve, vk) {
     return res;
 }
 
+// The commitments of the proof must be reduced, in the curve and in the subgroup of order r.
+// They are checked as they are received.
 function isWellConstructed(curve, proof) {
     const G1 = curve.G1;
-    if (!G1.isValid(proof.A)) return false;
-    if (!G1.isValid(proof.B)) return false;
-    if (!G1.isValid(proof.C)) return false;
-    if (!G1.isValid(proof.Z)) return false;
-    if (!G1.isValid(proof.T1)) return false;
-    if (!G1.isValid(proof.T2)) return false;
-    if (!G1.isValid(proof.T3)) return false;
-    if (!G1.isValid(proof.Wxi)) return false;
-    if (!G1.isValid(proof.Wxiw)) return false;
+    if (!isValidPoint(curve, G1, proof.A)) return false;
+    if (!isValidPoint(curve, G1, proof.B)) return false;
+    if (!isValidPoint(curve, G1, proof.C)) return false;
+    if (!isValidPoint(curve, G1, proof.Z)) return false;
+    if (!isValidPoint(curve, G1, proof.T1)) return false;
+    if (!isValidPoint(curve, G1, proof.T2)) return false;
+    if (!isValidPoint(curve, G1, proof.T3)) return false;
+    if (!isValidPoint(curve, G1, proof.Wxi)) return false;
+    if (!isValidPoint(curve, G1, proof.Wxiw)) return false;
     return true;
 }
 
@@ -11965,17 +13265,15 @@ function checkValueBelongToField$1(curve, value) {
     return Scalar.geq(value, 0) && Scalar.lt(value, curve.r);
 }
 
-function checkEvaluationIsValid$1(curve, evaluation) {
-    return checkValueBelongToField$1(curve, Scalar.fromRprLE(evaluation));
-}
-
+// The evaluations of the proof must be reduced. They are checked as they are received,
+// because they are reduced when they are converted to elements of the field.
 function evaluationsAreValid$1(curve, proof) {
-    return checkEvaluationIsValid$1(curve, proof.eval_a)
-        && checkEvaluationIsValid$1(curve, proof.eval_b)
-        && checkEvaluationIsValid$1(curve, proof.eval_c)
-        && checkEvaluationIsValid$1(curve, proof.eval_s1)
-        && checkEvaluationIsValid$1(curve, proof.eval_s2)
-        && checkEvaluationIsValid$1(curve, proof.eval_zw);
+    return isValidScalar(curve, proof.eval_a)
+        && isValidScalar(curve, proof.eval_b)
+        && isValidScalar(curve, proof.eval_c)
+        && isValidScalar(curve, proof.eval_s1)
+        && isValidScalar(curve, proof.eval_s2)
+        && isValidScalar(curve, proof.eval_zw);
 }
 
 function publicInputsAreValid$1(curve, publicInputs) {
@@ -12233,6 +13531,8 @@ async function plonkExportSolidityCallData(_proof, _pub) {
     const proof = unstringifyBigInts$3(_proof);
     const pub = unstringifyBigInts$3(_pub);
 
+    if (proof.curve == "bls12381") return plonkExportSolidityCallDataBls12381(proof, pub);
+
     await getCurveFromName(proof.curve);
 
     let inputs = "";
@@ -12257,6 +13557,21 @@ async function plonkExportSolidityCallData(_proof, _pub) {
     `${p256$1(proof.eval_s2)},` + 
     `${p256$1(proof.eval_zw)}]` + 
     `[${inputs}]`;
+}
+
+// In BLS12-381 a coordinate does not fit in a word. Each point is encoded as the precompiles
+// of EIP-2537 take it (4 words), so the proof is 9 points and 6 evaluations: 42 words
+function plonkExportSolidityCallDataBls12381(proof, pub) {
+    const words = [];
+
+    for (const name of ["A", "B", "C", "Z", "T1", "T2", "T3", "Wxi", "Wxiw"]) {
+        words.push(...g1Words(proof[name]));
+    }
+    for (const name of ["eval_a", "eval_b", "eval_c", "eval_s1", "eval_s2", "eval_zw"]) {
+        words.push(word(proof[name]));
+    }
+
+    return wordsToArray(words) + "," + wordsToArray(publicSignalsWords(pub));
 }
 
 /*
@@ -12286,240 +13601,6 @@ var plonk = /*#__PURE__*/Object.freeze({
     verify: plonkVerify,
     exportSolidityCallData: plonkExportSolidityCallData
 });
-
-/*
-    Copyright 2022 iden3 association.
-
-    This file is part of snarkjs.
-
-    snarkjs is a free software: you can redistribute it and/or
-    modify it under the terms of the GNU General Public License as published by the
-    Free Software Foundation, either version 3 of the License, or (at your option)
-    any later version.
-
-    snarkjs is distributed in the hope that it will be useful,
-    but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-    or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
-    more details.
-
-    You should have received a copy of the GNU General Public License along with
-    snarkjs. If not, see <https://www.gnu.org/licenses/>.
-*/
-
-// We export to zkey the signals and values of the a, b, c, ql, qr, qm, qo and qc
-
-// a, b and c are signals id (32-bit integers)
-// ql, qr, qm, qo and qc are field values
-
-function getFFlonkConstantConstraint(signal1, Fr) {
-    return [signal1, 0, 0, Fr.one, Fr.zero, Fr.zero, Fr.zero, Fr.zero];
-}
-
-function getFFlonkAdditionConstraint(signal1, signal2, signalOut, ql, qr, qm, qo, qc) {
-    return [signal1, signal2, signalOut, ql, qr, qm, qo, qc];
-}
-
-function getFFlonkMultiplicationConstraint(signal1, signal2, signalOut, ql, qr, qm, qo, qc, Fr) {
-    return [signal1, signal2, signalOut, ql, qr, qm, qo, qc];
-}
-
-/*
-    Copyright 2022 iden3 association.
-
-    This file is part of snarkjs.
-
-    snarkjs is a free software: you can redistribute it and/or
-    modify it under the terms of the GNU General Public License as published by the
-    Free Software Foundation, either version 3 of the License, or (at your option)
-    any later version.
-
-    snarkjs is distributed in the hope that it will be useful,
-    but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
-    or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
-    more details.
-
-    You should have received a copy of the GNU General Public License along with
-    snarkjs. If not, see <https://www.gnu.org/licenses/>.
-*/
-
-const LINEAR_COMBINATION_NULLABLE = 0;
-const LINEAR_COMBINATION_CONSTANT = 1;
-const LINEAR_COMBINATION_VARIABLE = 2;
-
-class r1csConstraintProcessor {
-    constructor(Fr, fnGetConstantConstraint, fnGetAdditionConstraint, fnGetMultiplicationConstraint, logger) {
-        this.Fr = Fr;
-        this.logger = logger;
-        this.fnGetAdditionConstraint = fnGetAdditionConstraint;
-        this.fnGetMultiplicationConstraint = fnGetMultiplicationConstraint;
-    }
-
-    processR1csConstraint(settings, lcA, lcB, lcC) {
-        this.normalizeLinearCombination(lcA);
-        this.normalizeLinearCombination(lcB);
-        this.normalizeLinearCombination(lcC);
-
-        const lctA = this.getLinearCombinationType(lcA);
-        const lctB = this.getLinearCombinationType(lcB);
-
-        if ((lctA === LINEAR_COMBINATION_NULLABLE) || (lctB === LINEAR_COMBINATION_NULLABLE)) {
-            return this.processR1csAdditionConstraint(settings, lcC);
-        } else if (lctA === LINEAR_COMBINATION_CONSTANT) {
-            const lcCC = this.joinLinearCombinations(lcB, lcC, lcA[0]);
-            return this.processR1csAdditionConstraint(settings, lcCC);
-        } else if (lctB === LINEAR_COMBINATION_CONSTANT) {
-            const lcCC = this.joinLinearCombinations(lcA, lcC, lcB[0]);
-            return this.processR1csAdditionConstraint(settings, lcCC);
-        } else {
-            return this.processR1csMultiplicationConstraint(settings, lcA, lcB, lcC);
-        }
-    }
-
-    getLinearCombinationType(linCom) {
-        // let k = this.Fr.zero;
-        //
-        // const signalIds = Object.keys(linCom);
-        // for (let i = 0; i < signalIds.length; i++) {
-        //     if (signalIds[i] === "0") {
-        //         k = this.Fr.add(k, linCom[signalIds[i]]);
-        //     } else {
-        //         return LINEAR_COMBINATION_VARIABLE;
-        //     }
-        // }
-        //
-        // if (!this.Fr.eq(k, this.Fr.zero)) return LINEAR_COMBINATION_CONSTANT;
-        //
-        // return LINEAR_COMBINATION_NULLABLE;
-
-        let k = this.Fr.zero;
-        let n = 0;
-        const ss = Object.keys(linCom);
-        for (let i = 0; i < ss.length; i++) {
-            if (linCom[ss[i]] == 0n) {
-                delete linCom[ss[i]];
-            } else if (ss[i] == 0) {
-                k = this.Fr.add(k, linCom[ss[i]]);
-            } else {
-                n++;
-            }
-        }
-        if (n > 0) return LINEAR_COMBINATION_VARIABLE;
-        if (!this.Fr.isZero(k)) return LINEAR_COMBINATION_CONSTANT;
-        return LINEAR_COMBINATION_NULLABLE;
-    }
-
-    normalizeLinearCombination(linCom) {
-        const signalIds = Object.keys(linCom);
-        for (let i = 0; i < signalIds.length; i++) {
-            if (this.Fr.isZero(linCom[signalIds[i]])) delete linCom[signalIds[i]];
-        }
-
-        return linCom;
-    }
-
-    joinLinearCombinations(linCom1, linCom2, k) {
-        const res = {};
-
-        for (let s in linCom1) {
-            if (typeof res[s] == "undefined") {
-                res[s] = this.Fr.mul(k, linCom1[s]);
-            } else {
-                res[s] = this.Fr.add(res[s], this.Fr.mul(k, linCom1[s]));
-            }
-        }
-
-        for (let s in linCom2) {
-            const val = this.Fr.neg(linCom2[s]);
-            if (typeof res[s] == "undefined") {
-                res[s] = val;
-            } else {
-                res[s] = this.Fr.add(res[s], val);
-            }
-        }
-
-        return this.normalizeLinearCombination(res);
-    }
-
-    reduceCoefs(settings, constraintsArr, additionsArr, linCom, maxC) {
-        const res = {
-            k: this.Fr.zero,
-            signals: [],
-            coefs: []
-        };
-        const cs = [];
-
-        for (let signalId in linCom) {
-            if (signalId == 0) {
-                res.k = this.Fr.add(res.k, linCom[signalId]);
-            } else if (linCom[signalId] != 0n) {
-                cs.push([Number(signalId), linCom[signalId]]);
-            }
-        }
-
-        while (cs.length > maxC) {
-            const c1 = cs.shift();
-            const c2 = cs.shift();
-            const so = settings.nVars++;
-
-            const constraints = this.fnGetAdditionConstraint(
-                c1[0], c2[0], so,
-                this.Fr.neg(c1[1]), this.Fr.neg(c2[1]), this.Fr.zero, this.Fr.one, this.Fr.zero);
-
-            constraintsArr.push(constraints);
-            additionsArr.push([c1[0], c2[0], c1[1], c2[1]]);
-
-            cs.push([so, this.Fr.one]);
-        }
-
-        for (let i = 0; i < cs.length; i++) {
-            res.signals[i] = cs[i][0];
-            res.coefs[i] = cs[i][1];
-        }
-
-        while (res.coefs.length < maxC) {
-            res.signals.push(0);
-            res.coefs.push(this.Fr.zero);
-        }
-
-        return res;
-    }
-
-    processR1csAdditionConstraint(settings, linCom) {
-        const constraintsArr = [];
-        const additionsArr = [];
-
-        const C = this.reduceCoefs(settings, constraintsArr, additionsArr, linCom, 3);
-
-        const constraints = this.fnGetAdditionConstraint(
-            C.signals[0], C.signals[1], C.signals[2],
-            C.coefs[0], C.coefs[1], this.Fr.zero, C.coefs[2], C.k);
-
-        constraintsArr.push(constraints);
-
-        return [constraintsArr, additionsArr];
-    }
-
-    processR1csMultiplicationConstraint(settings, lcA, lcB, lcC) {
-        const constraintsArr = [];
-        const additionsArr = [];
-
-        const A = this.reduceCoefs(settings, constraintsArr, additionsArr, lcA, 1);
-        const B = this.reduceCoefs(settings, constraintsArr, additionsArr, lcB, 1);
-        const C = this.reduceCoefs(settings, constraintsArr, additionsArr, lcC, 1);
-
-        const constraints = this.fnGetMultiplicationConstraint(
-            A.signals[0], B.signals[0], C.signals[0],
-            this.Fr.mul(A.coefs[0], B.k),
-            this.Fr.mul(A.k, B.coefs[0]),
-            this.Fr.mul(A.coefs[0], B.coefs[0]),
-            this.Fr.neg(C.coefs[0]),
-            this.Fr.sub(this.Fr.mul(A.k, B.k), C.k));
-
-        constraintsArr.push(constraints);
-
-        return [constraintsArr, additionsArr];
-    }
-}
 
 /*
     Copyright 2022 iden3 association.
@@ -12624,6 +13705,9 @@ async function fflonkSetup(r1csFilename, ptauFilename, zkeyFilename, logger) {
 
     // Read PTau file
     if (logger) logger.info("> Reading PTau file");
+    // The powers of tau are read by position: a file that is not complete can not be used
+    await assertCompleteBinFile(ptauFilename);
+
     const {fd: fdPTau, sections: pTauSections} = await readBinFile(ptauFilename, "ptau", 1);
     if (!pTauSections[12]) {
         throw new Error("Powers of Tau is not well prepared. Section 12 missing.");
@@ -12700,7 +13784,7 @@ async function fflonkSetup(r1csFilename, ptauFilename, zkeyFilename, logger) {
     // Compute omega 3 (w3) and omega 4 (w4) to be used in the prover and the verifier
     // w3^3 = 1 and  w4^4 = 1
     if (logger) logger.info("> computing w3");
-    const w3 = computeW3();
+    const w3 = computeW3(curve.Fr);
     if (logger) logger.info("> computing w4");
     const w4 = computeW4();
     if (logger) logger.info("> computing w8");
@@ -12733,21 +13817,21 @@ async function fflonkSetup(r1csFilename, ptauFilename, zkeyFilename, logger) {
             if ((logger) && (i !== 0) && (i % 500000 === 0)) {
                 logger.info(`    processing r1cs constraints ${i}/${r1cs.nConstraints}`);
             }
-            const [constraints, additions] = r1csProcessor.processR1csConstraint(settings, ...readConstraint());
+            const [constraints, additions] = r1csProcessor.processR1csConstraint(settings, ...readConstraint(i));
 
             plonkConstraints.push(...constraints);
             plonkAdditions.push(...additions);
         }
 
-        function readConstraint() {
+        function readConstraint(idConstraint) {
             const c = [];
-            c[0] = readLC();
-            c[1] = readLC();
-            c[2] = readLC();
+            c[0] = readLC(idConstraint);
+            c[1] = readLC(idConstraint);
+            c[2] = readLC(idConstraint);
             return c;
         }
 
-        function readLC() {
+        function readLC(idConstraint) {
             const lc = {};
 
             const buffUL32 = bR1cs.slice(bR1csPos, bR1csPos + 4);
@@ -12761,6 +13845,13 @@ async function fflonkSetup(r1csFilename, ptauFilename, zkeyFilename, logger) {
             for (let i = 0; i < nIdx; i++) {
                 const idx = buffV.getUint32(i * (4 + r1cs.n8), true);
                 const val = r1cs.F.fromRprLE(buff, i * (4 + r1cs.n8) + 4);
+                // A signal repeated in a linear combination is not read in the same way by all the tools
+                if (idx >= r1cs.nVars) {
+                    throw new Error(`r1cs file is not valid. Signal ${idx} of constraint ${idConstraint} is out of range`);
+                }
+                if (typeof lc[idx] !== "undefined") {
+                    throw new Error(`r1cs file is not valid. Signal ${idx} is repeated in a linear combination of constraint ${idConstraint}`);
+                }
                 lc[idx] = val;
             }
             return lc;
@@ -13092,16 +14183,6 @@ async function fflonkSetup(r1csFilename, ptauFilename, zkeyFilename, logger) {
         }
     }
 
-    function computeW3() {
-        let generator = Fr.e(31624);
-
-        // Exponent is order(r - 1) / 3
-        let orderRsub1 = 3648040478639879203707734290876212514758060733402672390616367364429301415936n;
-        let exponent = Scalar.div(orderRsub1, Scalar.e(3));
-
-        return Fr.exp(generator, exponent);
-    }
-
     function computeW4() {
         return Fr.w[2];
     }
@@ -13109,13 +14190,44 @@ async function fflonkSetup(r1csFilename, ptauFilename, zkeyFilename, logger) {
     function computeW8() {
         return Fr.w[3];
     }
+}
 
-    function getOmegaCubicRoot(power, Fr) {
-        // Hardcorded 3th-root of Fr.w[28]
-        const firstRoot = Fr.e(467799165886069610036046866799264026481344299079011762026774533774345988080n);
-
-        return Fr.exp(firstRoot, 2 ** (28 - power));
+// Returns a primitive cube root of unity of the scalar field (w3^3 = 1 and w3 != 1).
+// The scalar field has two of them, each one the square of the other. The numerically
+// larger one is returned so that the result does not depend on how it was found.
+// For bn128 it is the value that snarkjs has always used.
+function computeW3(Fr) {
+    const orderSub1 = Scalar.sub(Fr.p, Scalar.one);
+    if (!Scalar.isZero(Scalar.mod(orderSub1, Scalar.e(3)))) {
+        throw new Error("The scalar field of the curve does not have cube roots of unity");
     }
+    const exponent = Scalar.div(orderSub1, Scalar.e(3));
+
+    // g^((r - 1) / 3) is a cube root of unity for any g, and it is primitive unless it is one
+    let root;
+    let generator = Scalar.e(2);
+    do {
+        root = Fr.exp(Fr.e(generator), exponent);
+        generator = Scalar.add(generator, Scalar.one);
+    } while (Fr.eq(root, Fr.one));
+
+    const root2 = Fr.square(root);
+
+    return Scalar.gt(Fr.toObject(root), Fr.toObject(root2)) ? root : root2;
+}
+
+// Returns a cube root of Fr.w[power], the generator of the subgroup of order 2^power.
+// As 3 and 2^power are coprime, the root that belongs to that same subgroup is
+// Fr.w[power]^e with e = 3^-1 mod 2^power.
+function getOmegaCubicRoot(power, Fr) {
+    const order = Scalar.shl(Scalar.one, power);
+
+    // e = (1 + k * 2^power) / 3 for the k in {1, 2} that makes the division exact
+    let e = Scalar.add(Scalar.one, order);
+    if (!Scalar.isZero(Scalar.mod(e, Scalar.e(3)))) e = Scalar.add(e, order);
+    e = Scalar.div(e, Scalar.e(3));
+
+    return Fr.exp(Fr.w[power], e);
 }
 
 /*
@@ -13212,7 +14324,7 @@ async function fflonkProve(zkeyFileName, witnessFileName, logger, options) {
     // The Extended Euclidean Algorithm is expensive in terms of computation.
     // For the special case where we need to do many modular inverses, there's a simple mathematical trick
     // that allows us to compute many inverses, called Montgomery batch inversion.
-    // More info: https://vitalik.ca/general/2018/07/21/starks_part_3.html
+    // More info: https://vitalik.eth.limo/general/2018/07/21/starks_part_3.html
     // Montgomery batch inversion reduces the n inverse computations to a single one
     // To save this (single) inverse computation on-chain, will compute it in proving time and send it to the verifier.
     // The verifier will have to check:
@@ -14438,15 +15550,35 @@ async function fflonkVerify(_vk_verifier, _publicSignals, _proof, logger) {
 
     const vk = fromObjectVk(curve, _vk_verifier);
 
-    // TODO ??? Compute wr^3 and check if it matches with w
+    // The roots of the key must be consistent: wr is a cube root of w
+    const wr3 = curve.Fr.mul(curve.Fr.square(vk.wr), vk.wr);
+    if (!curve.Fr.eq(wr3, vk.w)) {
+        if (logger) logger.error("Invalid verification key: wr^3 does not equal w");
+        return false;
+    }
+
+    // STEP 1 - Validate that all polynomial commitments ∈ G_1
+    // The proof is checked as it is received, before its values are converted
+    if (logger) logger.info("> Checking commitments belong to G1");
+    if (!commitmentsBelongToG1(curve, _proof, vk)) {
+        if (logger) logger.error("Proof commitments are not valid");
+        return false;
+    }
+
+    // STEP 2 - Validate that all evaluations ∈ F
+    if (logger) logger.info("> Checking evaluations belong to F");
+    if (!evaluationsAreValid(curve, _proof)) {
+        if (logger) logger.error("Proof evaluations are not valid.");
+        return false;
+    }
 
     const proof = new Proof(curve, logger);
     proof.fromObjectProof(_proof);
 
     const publicSignals = unstringifyBigInts$1(_publicSignals);
 
-    if (publicSignals.length !== vk.nPublic) {
-        logger.error("Number of public signals does not match with vk");
+    if (!isBigIntArray(publicSignals, vk.nPublic)) {
+        if (logger) logger.error("Public inputs are not valid.");
         return false;
     }
 
@@ -14460,20 +15592,6 @@ async function fflonkVerify(_vk_verifier, _publicSignals, _proof, logger) {
         logger.info(`  Domain size:   ${2 ** vk.power}`);
         logger.info(`  Public vars:   ${vk.nPublic}`);
         logger.info("----------------------------");
-    }
-
-    // STEP 1 - Validate that all polynomial commitments ∈ G_1
-    if (logger) logger.info("> Checking commitments belong to G1");
-    if (!commitmentsBelongToG1(curve, proof, vk)) {
-        if (logger) logger.error("Proof commitments are not valid");
-        return false;
-    }
-
-    // STEP 2 - Validate that all evaluations ∈ F
-    if (logger) logger.info("> Checking evaluations belong to F");
-    if (!evaluationsAreValid(curve, proof)) {
-        if (logger) logger.error("Proof evaluations are not valid.");
-        return false;
     }
 
     // STEP 3 - Validate that w_i ∈ F for i ∈ [l]
@@ -14554,12 +15672,14 @@ function fromObjectVk(curve, vk) {
     return res;
 }
 
+// The commitments of the proof must be reduced, in the curve and in the subgroup of order r.
+// They are checked as they are received.
 function commitmentsBelongToG1(curve, proof, vk) {
     const G1 = curve.G1;
-    return G1.isValid(proof.polynomials.C1)
-        && G1.isValid(proof.polynomials.C2)
-        && G1.isValid(proof.polynomials.W1)
-        && G1.isValid(proof.polynomials.W2)
+    return isValidPoint(curve, G1, proof.polynomials.C1)
+        && isValidPoint(curve, G1, proof.polynomials.C2)
+        && isValidPoint(curve, G1, proof.polynomials.W1)
+        && isValidPoint(curve, G1, proof.polynomials.W2)
         && G1.isValid(vk.C0);
 }
 
@@ -14567,26 +15687,25 @@ function checkValueBelongToField(curve, value) {
     return Scalar.geq(value, 0) && Scalar.lt(value, curve.r);
 }
 
-function checkEvaluationIsValid(curve, evaluation) {
-    return checkValueBelongToField(curve, Scalar.fromRprLE(evaluation));
-}
-
+// The evaluations of the proof must be reduced. They are checked as they are received,
+// because they are reduced when they are converted to elements of the field.
 function evaluationsAreValid(curve, proof) {
-    return checkEvaluationIsValid(curve, proof.evaluations.ql)
-        && checkEvaluationIsValid(curve, proof.evaluations.qr)
-        && checkEvaluationIsValid(curve, proof.evaluations.qm)
-        && checkEvaluationIsValid(curve, proof.evaluations.qo)
-        && checkEvaluationIsValid(curve, proof.evaluations.qc)
-        && checkEvaluationIsValid(curve, proof.evaluations.s1)
-        && checkEvaluationIsValid(curve, proof.evaluations.s2)
-        && checkEvaluationIsValid(curve, proof.evaluations.s3)
-        && checkEvaluationIsValid(curve, proof.evaluations.a)
-        && checkEvaluationIsValid(curve, proof.evaluations.b)
-        && checkEvaluationIsValid(curve, proof.evaluations.c)
-        && checkEvaluationIsValid(curve, proof.evaluations.z)
-        && checkEvaluationIsValid(curve, proof.evaluations.zw)
-        && checkEvaluationIsValid(curve, proof.evaluations.t1w)
-        && checkEvaluationIsValid(curve, proof.evaluations.t2w);
+    return isValidScalar(curve, proof.evaluations.ql)
+        && isValidScalar(curve, proof.evaluations.qr)
+        && isValidScalar(curve, proof.evaluations.qm)
+        && isValidScalar(curve, proof.evaluations.qo)
+        && isValidScalar(curve, proof.evaluations.qc)
+        && isValidScalar(curve, proof.evaluations.s1)
+        && isValidScalar(curve, proof.evaluations.s2)
+        && isValidScalar(curve, proof.evaluations.s3)
+        && isValidScalar(curve, proof.evaluations.a)
+        && isValidScalar(curve, proof.evaluations.b)
+        && isValidScalar(curve, proof.evaluations.c)
+        && isValidScalar(curve, proof.evaluations.z)
+        && isValidScalar(curve, proof.evaluations.zw)
+        && isValidScalar(curve, proof.evaluations.t1w)
+        && isValidScalar(curve, proof.evaluations.t2w)
+        && isValidScalar(curve, proof.evaluations.inv);
 }
 
 function publicInputsAreValid(curve, publicInputs) {
@@ -15031,6 +16150,8 @@ async function fflonkExportCallData(_pub, _proof) {
     const proof = unstringifyBigInts(_proof);
     const pub = unstringifyBigInts(_pub);
 
+    if (proof.curve == "bls12381") return fflonkExportCallDataBls12381(pub, proof);
+
     await getCurveFromName(proof.curve);
 
     let inputs = "";
@@ -15050,6 +16171,21 @@ async function fflonkExportCallData(_pub, _proof) {
     `${p256(proof.evaluations.zw)},${p256(proof.evaluations.t1w)},${p256(proof.evaluations.t2w)},` +
     `${p256(proof.evaluations.inv)}],` +
     `[${inputs}]`;
+}
+
+// In BLS12-381 a coordinate does not fit in a word. Each point is encoded as the precompiles
+// of EIP-2537 take it (4 words), so the proof is 4 points and 16 evaluations: 32 words
+function fflonkExportCallDataBls12381(pub, proof) {
+    const words = [];
+
+    for (const name of ["C1", "C2", "W1", "W2"]) {
+        words.push(...g1Words(proof.polynomials[name]));
+    }
+    for (const name of ["ql", "qr", "qm", "qo", "qc", "s1", "s2", "s3", "a", "b", "c", "z", "zw", "t1w", "t2w", "inv"]) {
+        words.push(word(proof.evaluations[name]));
+    }
+
+    return wordsToArray(words) + "," + wordsToArray(publicSignalsWords(pub));
 }
 
 /*

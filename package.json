@@ -30,8 +30,8 @@
     "build": "npm run buildcjs && npm run buildcli && npm run buildiife && npm run buildiifemin && npm run buildesm",
     "buildcjs": "rollup -c config/rollup.cjs.config.js",
     "buildcli": "rollup -c config/rollup.cli.config.js",
-    "buildiife": "BROWSER=true rollup -c config/rollup.iife.config.js",
-    "buildiifemin": "BROWSER=true rollup -c config/rollup.iife_min.config.js",
+    "buildiife": "BROWSER=true rollup -c config/rollup.iife.config.mjs",
+    "buildiifemin": "BROWSER=true rollup -c config/rollup.iife_min.config.mjs",
     "buildesm": "BROWSER=true rollup -c config/rollup.browser.esm.config"
   },
   "bin": {
@@ -56,26 +56,37 @@
     "url": "https://github.com/iden3/snarkjs.git"
   },
   "dependencies": {
-    "@iden3/binfileutils": "0.0.12",
+    "@iden3/binfileutils": "0.0.13",
     "@noble/hashes": "^1.7.1",
-    "bfj": "^7.0.2",
-    "circom_runtime": "0.1.28",
+    "bfj": "^9.1.5",
+    "circom_runtime": "0.1.29",
     "ejs": "^3.1.6",
-    "fastfile": "0.0.20",
-    "ffjavascript": "0.3.1",
+    "fastfile": "0.0.21",
+    "ffjavascript": "0.4.0",
     "logplease": "^1.2.15",
-    "r1csfile": "0.0.48"
+    "r1csfile": "0.0.49"
   },
   "devDependencies": {
-    "@rollup/plugin-commonjs": "^22.0.0",
+    "@eslint/js": "^10.0.1",
+    "@rollup/plugin-commonjs": "^29.1.0",
     "@rollup/plugin-json": "^4.1.0",
-    "@rollup/plugin-node-resolve": "^14.0.0",
-    "@rollup/plugin-replace": "^4.0.0",
-    "@rollup/plugin-virtual": "^2.0.3",
-    "eslint": "^8.7.0",
-    "mocha": "^10.2.0",
+    "@rollup/plugin-node-resolve": "^16.0.3",
+    "@rollup/plugin-replace": "^6.0.3",
+    "@rollup/plugin-terser": "^1.1.0",
+    "@rollup/plugin-virtual": "^3.1.0",
+    "eslint": "^10.16.0",
+    "globals": "^16.5.0",
+    "mocha": "^12.0.3",
     "rollup": "^2.36.2",
-    "rollup-plugin-terser": "^7.0.2",
-    "rollup-plugin-visualizer": "^5.6.0"
+    "rollup-plugin-visualizer": "^7.3.0"
+  },
+  "overrides": {
+    "mocha": {
+      "glob": "^15.0.3",
+      "minimatch": "^11.0.12"
+    }
+  },
+  "allowScripts": {
+    "fsevents": false
   }
 }

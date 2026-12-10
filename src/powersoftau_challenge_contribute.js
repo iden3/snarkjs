@@ -36,14 +36,18 @@
 //          G2*up*beta (compressed)
 
 import * as fastFile from "fastfile";
-import { blake2b } from "@noble/hashes/blake2b";
 import * as utils from "./powersoftau_utils.js";
 import * as misc from "./misc.js";
 import { applyKeyToChallengeSection } from "./mpc_applykey.js";
 import * as keyPair from "./keypair.js";
 
 export default async function challengeContribute(curve, challengeFilename, responseFileName, entropy, logger) {
-    const fdFrom = await fastFile.readExisting(challengeFilename);
+    // If the contribution fails, the files are closed and the response file is removed
+    return await misc.cleanFilesOnError((files) => applyContribution(files, curve, challengeFilename, responseFileName, entropy, logger));
+}
+
+async function applyContribution(files, curve, challengeFilename, responseFileName, entropy, logger) {
+    const fdFrom = files.input(await fastFile.readExisting(challengeFilename));
 
 
     const sG1 = curve.F1.n64*8*2;
@@ -61,10 +65,10 @@ export default async function challengeContribute(curve, challengeFilename, resp
 
     const rng = await misc.getRandomRng(entropy);
 
-    const fdTo = await fastFile.createOverride(responseFileName);
+    const fdTo = files.output(await fastFile.createOverride(responseFileName));
 
     // Calculate the hash
-    const challengeHasher = blake2b.create({ dkLen: 64 });
+    const challengeHasher = misc.createFastBlake2b();
     for (let i=0; i<fdFrom.totalSize; i+= fdFrom.pageSize) {
         if (logger) logger.debug(`Hashing challenge ${i}/${fdFrom.totalSize}`);
         const s = Math.min(fdFrom.totalSize - i, fdFrom.pageSize);
@@ -90,7 +94,7 @@ export default async function challengeContribute(curve, challengeFilename, resp
         });
     }
 
-    const responseHasher = blake2b.create({ dkLen: 64 });
+    const responseHasher = misc.createFastBlake2b();
 
     await fdTo.write(challengeHash);
     responseHasher.update(challengeHash);

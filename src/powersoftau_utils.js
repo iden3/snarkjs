@@ -309,10 +309,16 @@ export async function writeContributions(fd, curve, contributions) {
     fd.pos = oldPos;
 }
 
+// The points of a section are written and hashed in blocks of this number of points
+export const POINTS_PER_BLOCK = 1 << 16;
+// Number of points between two messages of progress
+export const POINTS_PER_LOG = 1 << 24;
+
 export function calculateFirstChallengeHash(curve, power, logger) {
     if (logger) logger.debug("Calculating First Challenge Hash");
 
-    const hasher = blake2b.create({ dkLen: 64 });
+    // The challenge of a power of 28 has more than 100 GB
+    const hasher = misc.createFastBlake2b();
 
     const vG1 = new Uint8Array(curve.G1.F.n8*2);
     const vG2 = new Uint8Array(curve.G2.F.n8*2);
@@ -337,22 +343,14 @@ export function calculateFirstChallengeHash(curve, power, logger) {
 
     return hasher.digest();
 
+    // Hashes n times the point
     function hashBlock(buff, n) {
-        // this block size is a good compromise between speed and the maximum
-        // input size of the Blake2b update method (65,535,720 bytes).
-        const blockSize = 341000;
-        const nBlocks = Math.floor(n / blockSize);
-        const rem = n % blockSize;
-        const bigBuff = new Uint8Array(blockSize * buff.byteLength);
-        for (let i=0; i<blockSize; i++) {
-            bigBuff.set(buff, i*buff.byteLength);
-        }
-        for (let i=0; i<nBlocks; i++) {
-            hasher.update(bigBuff);
-            if (logger) logger.debug("Initial hash: " +i*blockSize);
-        }
-        for (let i=0; i<rem; i++) {
-            hasher.update(buff);
+        const blockSize = Math.min(n, POINTS_PER_BLOCK);
+        const bigBuff = misc.repeatBuffer(buff, blockSize);
+        for (let i=0; i<n; i+=blockSize) {
+            const nPoints = Math.min(blockSize, n-i);
+            hasher.update(nPoints == blockSize ? bigBuff : bigBuff.subarray(0, nPoints*buff.byteLength));
+            if ((logger)&&((i%POINTS_PER_LOG) == 0)&&i) logger.debug(`Initial hash: ${i}/${n}`);
         }
     }
 }

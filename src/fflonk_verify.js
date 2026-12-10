@@ -18,12 +18,14 @@
 */
 
 import * as curves from "./curves.js";
+import { isBigIntArray } from "./misc.js";
 import { BigBuffer, utils } from "ffjavascript";
 import { Proof } from "./proof.js";
 import { Keccak256Transcript } from "./Keccak256Transcript.js";
 import { Scalar } from "ffjavascript";
 
 const { unstringifyBigInts } = utils;
+import { isValidPoint, isValidScalar } from "./proof_validation.js";
 
 export default async function fflonkVerify(_vk_verifier, _publicSignals, _proof, logger) {
     if (logger) logger.info("FFLONK VERIFIER STARTED");
@@ -35,15 +37,35 @@ export default async function fflonkVerify(_vk_verifier, _publicSignals, _proof,
 
     const vk = fromObjectVk(curve, _vk_verifier);
 
-    // TODO ??? Compute wr^3 and check if it matches with w
+    // The roots of the key must be consistent: wr is a cube root of w
+    const wr3 = curve.Fr.mul(curve.Fr.square(vk.wr), vk.wr);
+    if (!curve.Fr.eq(wr3, vk.w)) {
+        if (logger) logger.error("Invalid verification key: wr^3 does not equal w");
+        return false;
+    }
+
+    // STEP 1 - Validate that all polynomial commitments ∈ G_1
+    // The proof is checked as it is received, before its values are converted
+    if (logger) logger.info("> Checking commitments belong to G1");
+    if (!commitmentsBelongToG1(curve, _proof, vk)) {
+        if (logger) logger.error("Proof commitments are not valid");
+        return false;
+    }
+
+    // STEP 2 - Validate that all evaluations ∈ F
+    if (logger) logger.info("> Checking evaluations belong to F");
+    if (!evaluationsAreValid(curve, _proof)) {
+        if (logger) logger.error("Proof evaluations are not valid.");
+        return false;
+    }
 
     const proof = new Proof(curve, logger);
     proof.fromObjectProof(_proof);
 
     const publicSignals = unstringifyBigInts(_publicSignals);
 
-    if (publicSignals.length !== vk.nPublic) {
-        logger.error("Number of public signals does not match with vk");
+    if (!isBigIntArray(publicSignals, vk.nPublic)) {
+        if (logger) logger.error("Public inputs are not valid.");
         return false;
     }
 
@@ -57,20 +79,6 @@ export default async function fflonkVerify(_vk_verifier, _publicSignals, _proof,
         logger.info(`  Domain size:   ${2 ** vk.power}`);
         logger.info(`  Public vars:   ${vk.nPublic}`);
         logger.info("----------------------------");
-    }
-
-    // STEP 1 - Validate that all polynomial commitments ∈ G_1
-    if (logger) logger.info("> Checking commitments belong to G1");
-    if (!commitmentsBelongToG1(curve, proof, vk)) {
-        if (logger) logger.error("Proof commitments are not valid");
-        return false;
-    }
-
-    // STEP 2 - Validate that all evaluations ∈ F
-    if (logger) logger.info("> Checking evaluations belong to F");
-    if (!evaluationsAreValid(curve, proof)) {
-        if (logger) logger.error("Proof evaluations are not valid.");
-        return false;
     }
 
     // STEP 3 - Validate that w_i ∈ F for i ∈ [l]
@@ -151,12 +159,14 @@ function fromObjectVk(curve, vk) {
     return res;
 }
 
+// The commitments of the proof must be reduced, in the curve and in the subgroup of order r.
+// They are checked as they are received.
 function commitmentsBelongToG1(curve, proof, vk) {
     const G1 = curve.G1;
-    return G1.isValid(proof.polynomials.C1)
-        && G1.isValid(proof.polynomials.C2)
-        && G1.isValid(proof.polynomials.W1)
-        && G1.isValid(proof.polynomials.W2)
+    return isValidPoint(curve, G1, proof.polynomials.C1)
+        && isValidPoint(curve, G1, proof.polynomials.C2)
+        && isValidPoint(curve, G1, proof.polynomials.W1)
+        && isValidPoint(curve, G1, proof.polynomials.W2)
         && G1.isValid(vk.C0);
 }
 
@@ -164,26 +174,25 @@ function checkValueBelongToField(curve, value) {
     return Scalar.geq(value, 0) && Scalar.lt(value, curve.r);
 }
 
-function checkEvaluationIsValid(curve, evaluation) {
-    return checkValueBelongToField(curve, Scalar.fromRprLE(evaluation));
-}
-
+// The evaluations of the proof must be reduced. They are checked as they are received,
+// because they are reduced when they are converted to elements of the field.
 function evaluationsAreValid(curve, proof) {
-    return checkEvaluationIsValid(curve, proof.evaluations.ql)
-        && checkEvaluationIsValid(curve, proof.evaluations.qr)
-        && checkEvaluationIsValid(curve, proof.evaluations.qm)
-        && checkEvaluationIsValid(curve, proof.evaluations.qo)
-        && checkEvaluationIsValid(curve, proof.evaluations.qc)
-        && checkEvaluationIsValid(curve, proof.evaluations.s1)
-        && checkEvaluationIsValid(curve, proof.evaluations.s2)
-        && checkEvaluationIsValid(curve, proof.evaluations.s3)
-        && checkEvaluationIsValid(curve, proof.evaluations.a)
-        && checkEvaluationIsValid(curve, proof.evaluations.b)
-        && checkEvaluationIsValid(curve, proof.evaluations.c)
-        && checkEvaluationIsValid(curve, proof.evaluations.z)
-        && checkEvaluationIsValid(curve, proof.evaluations.zw)
-        && checkEvaluationIsValid(curve, proof.evaluations.t1w)
-        && checkEvaluationIsValid(curve, proof.evaluations.t2w);
+    return isValidScalar(curve, proof.evaluations.ql)
+        && isValidScalar(curve, proof.evaluations.qr)
+        && isValidScalar(curve, proof.evaluations.qm)
+        && isValidScalar(curve, proof.evaluations.qo)
+        && isValidScalar(curve, proof.evaluations.qc)
+        && isValidScalar(curve, proof.evaluations.s1)
+        && isValidScalar(curve, proof.evaluations.s2)
+        && isValidScalar(curve, proof.evaluations.s3)
+        && isValidScalar(curve, proof.evaluations.a)
+        && isValidScalar(curve, proof.evaluations.b)
+        && isValidScalar(curve, proof.evaluations.c)
+        && isValidScalar(curve, proof.evaluations.z)
+        && isValidScalar(curve, proof.evaluations.zw)
+        && isValidScalar(curve, proof.evaluations.t1w)
+        && isValidScalar(curve, proof.evaluations.t2w)
+        && isValidScalar(curve, proof.evaluations.inv);
 }
 
 function publicInputsAreValid(curve, publicInputs) {

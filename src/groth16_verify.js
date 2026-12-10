@@ -20,8 +20,10 @@
 /* Implementation of this paper: https://eprint.iacr.org/2016/260.pdf */
 import { Scalar } from "ffjavascript";
 import * as curves from "./curves.js";
+import { isBigIntArray } from "./misc.js";
 import {  utils }   from "ffjavascript";
 const {unstringifyBigInts} = utils;
+import { isValidPoint } from "./proof_validation.js";
 
 export default async function groth16Verify(_vk_verifier, _publicSignals, _proof, logger) {
 /*
@@ -37,14 +39,15 @@ export default async function groth16Verify(_vk_verifier, _publicSignals, _proof
 
     const curve = await curves.getCurveFromName(vk_verifier.curve);
 
-    const IC0 = curve.G1.fromObject(vk_verifier.IC[0]);
-    const IC = new Uint8Array(curve.G1.F.n8*2 * publicSignals.length);
-    const w = new Uint8Array(curve.Fr.n8 * publicSignals.length);
-
-    if (!publicInputsAreValid(curve, publicSignals)) {
+    // There must be exactly one public signal for each IC point but the first one
+    if (!isBigIntArray(publicSignals, vk_verifier.IC.length - 1) || !publicInputsAreValid(curve, publicSignals)) {
         if (logger) logger.error("Public inputs are not valid.");
         return false;
     }
+
+    const IC0 = curve.G1.fromObject(vk_verifier.IC[0]);
+    const IC = new Uint8Array(curve.G1.F.n8*2 * publicSignals.length);
+    const w = new Uint8Array(curve.Fr.n8 * publicSignals.length);
 
     for (let i=0; i<publicSignals.length; i++) {
         const buffP = curve.G1.fromObject(vk_verifier.IC[i+1]);
@@ -55,17 +58,25 @@ export default async function groth16Verify(_vk_verifier, _publicSignals, _proof
     let cpub = await curve.G1.multiExpAffine(IC, w);
     cpub = curve.G1.add(cpub, IC0);
 
-    const pi_a = curve.G1.fromObject(proof.pi_a);
-    const pi_b = curve.G2.fromObject(proof.pi_b);
-    const pi_c = curve.G1.fromObject(proof.pi_c);
-
-    if (!isWellConstructed(curve, {pi_a, pi_b, pi_c})) {
+    // The proof is checked as it is received, before its points are converted
+    if (!isWellConstructed(curve, proof)) {
         if(logger) logger.error("Proof commitments are not valid.");
         return false;
     }
 
+    const pi_a = curve.G1.fromObject(proof.pi_a);
+    const pi_b = curve.G2.fromObject(proof.pi_b);
+    const pi_c = curve.G1.fromObject(proof.pi_c);
+
     const vk_gamma_2 = curve.G2.fromObject(vk_verifier.vk_gamma_2);
     const vk_delta_2 = curve.G2.fromObject(vk_verifier.vk_delta_2);
+
+    // gamma and delta are the same point in the key of a zkey that has no phase 2 contribution, and
+    // anybody can forge proofs for it. It is a warning, and not an error, because the key may be in use.
+    if (curve.G2.eq(vk_gamma_2, vk_delta_2)) {
+        if (logger) logger.warn("SOUNDNESS WARNING: vk_gamma_2 and vk_delta_2 are equal. This verification key is insecure, the zkey likely has no phase 2 contribution. Proofs can be forged.");
+    }
+
     const vk_alpha_1 = curve.G1.fromObject(vk_verifier.vk_alpha_1);
     const vk_beta_2 = curve.G2.fromObject(vk_verifier.vk_beta_2);
 
@@ -86,13 +97,14 @@ export default async function groth16Verify(_vk_verifier, _publicSignals, _proof
     return true;
 }
 
+// The points of the proof must be reduced, in the curve and in the subgroup of order r
 function isWellConstructed(curve, proof) {
     const G1 = curve.G1;
     const G2 = curve.G2;
 
-    return G1.isValid(proof.pi_a)
-        && G2.isValid(proof.pi_b)
-        && G1.isValid(proof.pi_c);
+    return isValidPoint(curve, G1, proof.pi_a)
+        && isValidPoint(curve, G2, proof.pi_b)
+        && isValidPoint(curve, G1, proof.pi_c);
 }
 
 function checkValueBelongToField(curve, value) {

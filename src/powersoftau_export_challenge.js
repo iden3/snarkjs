@@ -34,7 +34,7 @@ export default async function exportChallenge(pTauFilename, challengeFilename, l
 
     const fdTo = await fastFile.createOverride(challengeFilename);
 
-    const toHash = blake2b.create({ dkLen: 64 });
+    const toHash = misc.createFastBlake2b();
     await fdTo.write(lastResponseHash);
     toHash.update(lastResponseHash);
 

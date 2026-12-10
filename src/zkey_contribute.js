@@ -24,11 +24,17 @@ import * as misc from "./misc.js";
 import { blake2b } from "@noble/hashes/blake2b";
 import * as utils from "./zkey_utils.js";
 import { hashToG2 as hashToG2 } from "./keypair.js";
-import { applyKeyToSection } from "./mpc_applykey.js";
+import { applyKeyToSection, assertValidPoints } from "./mpc_applykey.js";
 
 export default async function phase2contribute(zkeyNameOld, zkeyNameNew, name, entropy, logger) {
+    // If the contribution fails, the files are closed and the new file is removed
+    return await misc.cleanFilesOnError((files) => applyContribution(files, zkeyNameOld, zkeyNameNew, name, entropy, logger));
+}
+
+async function applyContribution(files, zkeyNameOld, zkeyNameNew, name, entropy, logger) {
 
     const {fd: fdOld, sections: sections} = await binFileUtils.readBinFile(zkeyNameOld, "zkey", 2);
+    files.input(fdOld);
     const zkey = await zkeyUtils.readHeader(fdOld, sections);
     if (zkey.protocol != "groth16") {
         throw new Error("zkey file is not groth16");
@@ -36,9 +42,13 @@ export default async function phase2contribute(zkeyNameOld, zkeyNameNew, name, e
 
     const curve = await getCurve(zkey.q);
 
+    // The delta points are multiplied by the private key, so they must be valid points of the group
+    await assertValidPoints(curve, "G1", zkey.vk_delta_1, "vk_delta_1");
+    await assertValidPoints(curve, "G2", zkey.vk_delta_2, "vk_delta_2");
+
     const mpcParams = await zkeyUtils.readMPCParams(fdOld, curve, sections);
 
-    const fdNew = await binFileUtils.createBinFile(zkeyNameNew, "zkey", 1, 10);
+    const fdNew = files.output(await binFileUtils.createBinFile(zkeyNameNew, "zkey", 1, 10));
 
 
     const rng = await misc.getRandomRng(entropy);

@@ -70,60 +70,23 @@ import * as binFileUtils from "@iden3/binfileutils";
 import { blake2b } from "@noble/hashes/blake2b";
 import * as misc from "./misc.js";
 
+// The file is written with big pages: its sections are written in blocks of many points
+const FILE_CACHE_SIZE = 1 << 25;
+const FILE_PAGE_SIZE = 1 << 20;
+
 export default async function newAccumulator(curve, power, fileName, logger) {
 
-    const fd = await binFileUtils.createBinFile(fileName, "ptau", 1, 7);
+    const fd = await binFileUtils.createBinFile(fileName, "ptau", 1, 7, FILE_CACHE_SIZE, FILE_PAGE_SIZE);
 
     await ptauUtils.writePTauHeader(fd, curve, power, 0);
 
-    const buffG1 = curve.G1.oneAffine;
-    const buffG2 = curve.G2.oneAffine;
+    const nPoints = 2 ** power;
 
-    // Write tauG1
-    ///////////
-    await binFileUtils.startWriteSection(fd, 2);
-    const nTauG1 = (2 ** power) * 2 -1;
-    for (let i=0; i< nTauG1; i++) {
-        await fd.write(buffG1);
-        if ((logger)&&((i%100000) == 0)&&i) logger.log("tauG1: " + i);
-    }
-    await binFileUtils.endWriteSection(fd);
-
-    // Write tauG2
-    ///////////
-    await binFileUtils.startWriteSection(fd, 3);
-    const nTauG2 = (2 ** power);
-    for (let i=0; i< nTauG2; i++) {
-        await fd.write(buffG2);
-        if ((logger)&&((i%100000) == 0)&&i) logger.log("tauG2: " + i);
-    }
-    await binFileUtils.endWriteSection(fd);
-
-    // Write alphaTauG1
-    ///////////
-    await binFileUtils.startWriteSection(fd, 4);
-    const nAlfaTauG1 = (2 ** power);
-    for (let i=0; i< nAlfaTauG1; i++) {
-        await fd.write(buffG1);
-        if ((logger)&&((i%100000) == 0)&&i) logger.log("alphaTauG1: " + i);
-    }
-    await binFileUtils.endWriteSection(fd);
-
-    // Write betaTauG1
-    ///////////
-    await binFileUtils.startWriteSection(fd, 5);
-    const nBetaTauG1 = (2 ** power);
-    for (let i=0; i< nBetaTauG1; i++) {
-        await fd.write(buffG1);
-        if ((logger)&&((i%100000) == 0)&&i) logger.log("betaTauG1: " + i);
-    }
-    await binFileUtils.endWriteSection(fd);
-
-    // Write betaG2
-    ///////////
-    await binFileUtils.startWriteSection(fd, 6);
-    await fd.write(buffG2);
-    await binFileUtils.endWriteSection(fd);
+    await writeSection(2, "tauG1", "G1", nPoints*2 - 1);
+    await writeSection(3, "tauG2", "G2", nPoints);
+    await writeSection(4, "alphaTauG1", "G1", nPoints);
+    await writeSection(5, "betaTauG1", "G1", nPoints);
+    await writeSection(6, "betaG2", "G2", 1);
 
     // Contributions
     ///////////
@@ -140,5 +103,20 @@ export default async function newAccumulator(curve, power, fileName, logger) {
     if (logger) logger.info(misc.formatHash(firstChallengeHash, "First Contribution Hash:"));
 
     return firstChallengeHash;
+
+    // Writes a section with n times the generator of the group
+    async function writeSection(idSection, sectionName, groupName, n) {
+        const buffPoint = curve[groupName].oneAffine;
+        const blockSize = Math.min(n, ptauUtils.POINTS_PER_BLOCK);
+        const buffBlock = misc.repeatBuffer(buffPoint, blockSize);
+
+        await binFileUtils.startWriteSection(fd, idSection);
+        for (let i=0; i<n; i+=blockSize) {
+            const nBlock = Math.min(blockSize, n-i);
+            await fd.write(nBlock == blockSize ? buffBlock : buffBlock.subarray(0, nBlock*buffPoint.byteLength));
+            if ((logger)&&((i%ptauUtils.POINTS_PER_LOG) == 0)&&i) logger.log(`${sectionName}: ${i}/${n}`);
+        }
+        await binFileUtils.endWriteSection(fd);
+    }
 
 }

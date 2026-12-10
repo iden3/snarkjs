@@ -20,11 +20,15 @@
 import ejs from "ejs";
 import {getCurveFromName} from "./curves.js";
 import {utils} from "ffjavascript";
+import {selectVerifierTemplate} from "./solidity_utils.js";
 
 const {unstringifyBigInts, stringifyBigInts} = utils;
 
 export default async function fflonkExportSolidityVerifier(vk, templates, logger) {
     if (logger) logger.info("FFLONK EXPORT SOLIDITY VERIFIER STARTED");
+
+    // The template depends on the protocol and on the curve of the zkey
+    let template = selectVerifierTemplate(templates, vk.protocol, vk.curve);
 
     const curve = await getCurveFromName(vk.curve);
 
@@ -43,8 +47,6 @@ export default async function fflonkExportSolidityVerifier(vk, templates, logger
         acc = curve.Fr.mul(acc, w8);
         vk["w8_" + i] = toVkey(acc);
     }
-
-    let template = templates[vk.protocol];
 
     if (logger) logger.info("FFLONK EXPORT SOLIDITY VERIFIER FINISHED");
 

@@ -1,5 +1,5 @@
 
-![tests](https://github.com/iden3/snarkjs/workflows/tests/badge.svg)![Check%20snarkjs%20tutorial](https://github.com/iden3/snarkjs/workflows/Check%20snarkjs%20tutorial/badge.svg)
+[![tests](https://github.com/iden3/snarkjs/actions/workflows/tests.yml/badge.svg)](https://github.com/iden3/snarkjs/actions/workflows/tests.yml) [![Check snarkjs tutorial](https://github.com/iden3/snarkjs/actions/workflows/tutorial.yml/badge.svg)](https://github.com/iden3/snarkjs/actions/workflows/tutorial.yml)
 
 # snarkjs
 
@@ -22,7 +22,7 @@ The low-level cryptography is performed directly in `wasm`, and uses worker thre
 ## Preliminaries
 
 ### Install node
-First off, make sure you have a recent LTS version of Node.js installed. Non-LTS and versions prior to v18 are not guaranteed to work.
+First off, make sure you have a Node.js LTS version that is still supported installed. snarkjs is tested on all of them (v22, v24 and v26 at the time of writing). Non-LTS versions and versions prior to v22 are not guaranteed to work.
 
 If you’re not sure which version of Node you have installed, you can run:
 
@@ -83,12 +83,16 @@ cd snarkjs_example
 
 ### 1. Start a new powers of tau ceremony
 ```sh
-snarkjs powersoftau new bn128 14 pot14_0000.ptau -v
+snarkjs powersoftau new bls12381 14 pot14_0000.ptau -v
 ```
 
 The `new` command is used to start a powers of tau ceremony.
 
-The first parameter after `new` refers to the type of curve you wish to use. At the moment, we support both `bn128` and `bls12-381`.
+The first parameter after `new` is the curve of the ceremony. Two curves are supported: `bls12381` (BLS12-381) and `bn128` (BN254). This guide uses `bls12381`.
+
+The curve is fixed here for everything that follows: the circuit has to be compiled for the same curve (step 10), and the keys, the proofs and the verifiers are of that curve.
+
+> To follow this guide with `bn128`, write `bn128` where the commands of the steps 1, 4 and 18 say `bls12381`, and leave out the `--prime` option in step 10.
 
 The second parameter, in this case `14`, is the power of two of the maximum number of constraints that the ceremony can accept: in this case, the number of constraints is `2 ^ 14 = 16,384`. The maximum value supported here is `28`, which means you can use `snarkjs` to securely generate zk-snark parameters for circuits with up to `2 ^ 28` (≈268 million) constraints.
 
@@ -106,6 +110,8 @@ You'll be prompted to enter some random text to provide an extra source of entro
 
 `name` can be anything you want, and is just included for reference (it will be printed when you verify the file (step 5).
 
+Before it applies your contribution, `contribute` checks that all the points it updates are valid points of the curve. If one is not, it stops and removes the new file. It does not verify the previous contributions, so if you did not create the input file yourself, verify it with `snarkjs powersoftau verify` (step 5) before you contribute to it.
+
 ### 3. Provide a second contribution
 ```sh
 snarkjs powersoftau contribute pot14_0001.ptau pot14_0002.ptau --name="Second contribution" -v -e="some random text"
@@ -116,13 +122,13 @@ By letting you write the random text as part of the command, the `-e` parameter 
 ### 4. Provide a third contribution using third-party software
 ```sh
 snarkjs powersoftau export challenge pot14_0002.ptau challenge_0003
-snarkjs powersoftau challenge contribute bn128 challenge_0003 response_0003 -e="some random text"
+snarkjs powersoftau challenge contribute bls12381 challenge_0003 response_0003 -e="some random text"
 snarkjs powersoftau import response pot14_0002.ptau response_0003 pot14_0003.ptau -n="Third contribution name"
 ```
 
-The challenge and response files are compatible with [this software](https://github.com/kobigurk/phase2-bn254).
+The challenge is a file with the points of the ceremony, and the response is the same file after a contribution. Any software that reads and writes these files can contribute, which allows you to use different types of software in a single ceremony. Here the contribution is made by `snarkjs` itself, with the `challenge contribute` command, which takes the curve as its first parameter.
 
-This allows you to use different types of software in a single ceremony.
+For `bn128`, the challenge and response files are compatible with [this software](https://github.com/kobigurk/phase2-bn254).
 
 ### 5. Verify the protocol so far
 ```sh
@@ -166,6 +172,16 @@ Under the hood,  the `prepare phase2` command calculates the encrypted evaluatio
 
 ---
 **NOTE**
+
+Instead of running the steps 1 to 7, you can use the prepared (phase2) ptau file of a public ceremony. A ptau file only works with circuits compiled for its curve.
+
+**BLS12-381**
+
+The powers of tau ceremony for `bls12381` is in progress. Its prepared ptau files will be listed here when it finishes.
+
+Until then, the file that you create in the steps 1 to 7 is enough to follow this guide and to test your circuits. Do not use it in production: its contributions are only the ones that you make here.
+
+**BN128 (BN254)**
 
 Prepared (phase2) Ptau files for bn128 with 54 contributions and a beacon can be found here:
 
@@ -251,10 +267,12 @@ In this case, we've chosen `1000`,  but we can change this to anything we want (
 
 ### 10. Compile the circuit
 ```sh
-circom --r1cs --wasm --c --sym --inspect circuit.circom
+circom --r1cs --wasm --c --sym --inspect --prime bls12381 circuit.circom
 ```
 
-The `circom` command takes one input (the circuit to compile, in our case `circuit.circom`) and three options:
+The `circom` command takes one input (the circuit to compile, in our case `circuit.circom`) and these options:
+
+- `prime`: the curve that the circuit is compiled for. It has to be the curve of the powers of tau (step 1). `circom` compiles for `bn128` if this option is not given, so it is required for `bls12381`.
 
 - `r1cs`: generates `circuit.r1cs` (the r1cs constraint system of the circuit in binary format).
 
@@ -265,6 +283,14 @@ The `circom` command takes one input (the circuit to compile, in our case `circu
 - `sym`: generates `circuit.sym` (a symbols file required for debugging and printing the constraint system in an annotated mode).
 
 - `inspect`: does additional checks over the constraints produced.
+
+If the circuit is compiled for a curve that is not the one of the powers of tau, the setup (step 15) stops with this error:
+
+```
+[ERROR] snarkJS: r1cs curve does not match powers of tau ceremony curve
+```
+
+The first line that step 11 prints is the curve of the compiled circuit.
 
 
 ### 11. View information about the circuit
@@ -277,15 +303,18 @@ The `info` command is used to print circuit stats.
 You should see the following output:
 
 ```
-[INFO]  snarkJS: Curve: bn-128
+[INFO]  snarkJS: Curve: bls12-381
 [INFO]  snarkJS: # of Wires: 1003
 [INFO]  snarkJS: # of Constraints: 1000
 [INFO]  snarkJS: # of Private Inputs: 2
 [INFO]  snarkJS: # of Public Inputs: 0
+[INFO]  snarkJS: # of Labels: 1004
 [INFO]  snarkJS: # of Outputs: 1
 ```
 
 This information fits with our mental map of the circuit we created: we had two private inputs `a` and `b`, one output `c`, and a thousand constraints of the form `a * b = c.`
+
+With the option `-ca` the command also counts the constraints and the additions that the circuit has in PLONK and FFLONK, where every constraint of the `r1cs` is turned into one or more gates. They determine the size of the powers of tau that those setups need.
 
 ### 12. Print the constraints
 ```sh
@@ -352,10 +381,10 @@ snarkjs plonk setup circuit.r1cs pot14_final.ptau circuit_final.zkey
 
 #### Fflonk
 ```sh
-snarkjs fflonk setup circuit.r1cs pot14_final.ptau circuit.zkey
+snarkjs fflonk setup circuit.r1cs pot14_final.ptau circuit_final.zkey
 ```
 
-You can jump directly to Section 21 as PLONK and FFLONK do not require a circuit-specific trusted ceremony.
+You can jump directly to Section 22 as PLONK and FFLONK do not require a circuit-specific trusted ceremony.
 
 #### Groth16
 ```sh
@@ -385,6 +414,8 @@ The `zkey contribute` command creates a `zkey` file with a new contribution.
 
 As in phase 1, you'll be prompted to enter some random text to provide an extra source of entropy.
 
+Also as in phase 1, `zkey contribute` checks the points it updates before it applies your contribution, but it does not verify the previous contributions. If you did not create the input file yourself, verify it with `snarkjs zkey verify` (step 19) before you contribute to it.
+
 
 ### 17. Provide a second contribution
 ```sh
@@ -397,11 +428,11 @@ We provide a second contribution.
 
 ```sh
 snarkjs zkey export bellman circuit_0002.zkey  challenge_phase2_0003
-snarkjs zkey bellman contribute bn128 challenge_phase2_0003 response_phase2_0003 -e="some random text"
+snarkjs zkey bellman contribute bls12381 challenge_phase2_0003 response_phase2_0003 -e="some random text"
 snarkjs zkey import bellman circuit_0002.zkey response_phase2_0003 circuit_0003.zkey -n="Third contribution name"
 ```
 
-And a third using [third-party software](https://github.com/kobigurk/phase2-bn254).
+And a third one through a challenge file, as in step 4. For `bn128`, these files are the ones of this [third-party software](https://github.com/kobigurk/phase2-bn254).
 
 ### 19. Verify the latest `zkey`
 ```sh
@@ -442,6 +473,8 @@ snarkjs zkey export verificationkey circuit_final.zkey verification_key.json
 ```
 We export the verification key from `circuit_final.zkey` into `verification_key.json`.
 
+For Groth16, the command fails if the `zkey` has no phase 2 contribution (steps 16 to 20): anybody can forge proofs for the key of such a `zkey`. The same applies to the export of the Solidity verifier (step 25). `snarkjs groth16 verify` and `snarkjs zkey verify` print a warning when they find a key or a `zkey` like that.
+
 
 ### 23. Create the proof
 
@@ -454,7 +487,7 @@ snarkjs plonk prove circuit_final.zkey witness.wtns proof.json public.json
 #### FFLONK
 
 ```sh
-snarkjs fflonk prove circuit.zkey witness.wtns proof.json public.json
+snarkjs fflonk prove circuit_final.zkey witness.wtns proof.json public.json
 ```
 
 #### Groth16
@@ -473,17 +506,17 @@ Note that it's also possible to create the proof and calculate the witness in th
 
 #### PLONK
 ```sh
-snarkjs plonk fullprove witness.json circuit.wasm circuit_final.zkey proof.json public.json
+snarkjs plonk fullprove input.json circuit_js/circuit.wasm circuit_final.zkey proof.json public.json
 ```
 
 #### FFLONK
 ```sh
-snarkjs fflonk fullprove witness.json circuit.wasm circuit_final.zkey proof.json public.json
+snarkjs fflonk fullprove input.json circuit_js/circuit.wasm circuit_final.zkey proof.json public.json
 ```
 
 #### Groth16
 ```sh
-snarkjs groth16 fullprove input.json circuit.wasm circuit_final.zkey proof.json public.json
+snarkjs groth16 fullprove input.json circuit_js/circuit.wasm circuit_final.zkey proof.json public.json
 ```
 
 ### 24. Verify the proof
@@ -507,6 +540,15 @@ We use this command to verify the proof, passing in the `verification_key` we ex
 
 If all is well, you should see that `OK` has been outputted to your console. This signifies the proof is valid.
 
+The verifiers only accept one representation of a proof and of its public signals, so that there are not different numbers that verify as the same proof. The verification fails if:
+
+- A public signal or an evaluation of the proof is not in the range `[0, r)`, where `r` is the order of the scalar field.
+- A coordinate of a point of the proof is not in the range `[0, q)`, where `q` is the size of the base field, or the point is not in affine coordinates (`[x, y, 1]`).
+- A point of the proof is not in the curve, or is not in the subgroup of order `r`.
+- The number of public signals is not the one of the circuit.
+
+The Solidity verifiers enforce these rules too.
+
 
 ### 25. Turn the verifier into a smart contract
 ```sh
@@ -515,12 +557,38 @@ snarkjs zkey export solidityverifier circuit_final.zkey verifier.sol
 
 Finally, we export the verifier as a Solidity smart contract so that we can publish it on-chain -- using [remix](https://remix.ethereum.org/) for example. For details on how to do this, refer to section 4 of [this tutorial](https://blog.iden3.io/first-zk-proof.html).
 
+The verifier is generated from a template that depends on the protocol (`groth16`, `plonk` or `fflonk`) and on the curve of the zkey (`bls12381` or `bn128`). The right one is selected automatically. The templates are in the [templates](templates) directory and are named `verifier_<protocol>_<curve>.sol.ejs`.
+
+The verifier of this guide is the one for `bls12381`, which only works in a chain with the Pectra upgrade (see [below](#verifiers-for-the-bls12-381-curve)). In remix, deploy it in an environment of the Prague fork or a later one.
+
+`verifyProof` is an `external` function. When it returns, it ends the call that it runs in, so it can not be used as an internal function: a contract that verifies proofs must call the deployed verifier, or `this.verifyProof` if it inherits from it.
+
+#### Verifiers for the BLS12-381 curve
+
+The verifiers for `bls12381` use the precompiled contracts of [EIP-2537](https://eips.ethereum.org/EIPS/eip-2537), so they only work in chains that have them (Ethereum since the Pectra upgrade). In a chain without those precompiled contracts the verifier rejects every proof.
+
+A coordinate of a BLS12-381 point does not fit in a 32 bytes word. Points are passed to the verifier in the encoding of EIP-2537: every coordinate is 64 bytes big endian (two words), so a G1 point is 4 words and a G2 point is 8 words (`x.c0`, `x.c1`, `y.c0`, `y.c1`). This is what `verifyProof` takes for each protocol:
+
+| Protocol | Proof | Public signals |
+|----------|-------|----------------|
+| groth16  | `uint256[4] _pA, uint256[8] _pB, uint256[4] _pC` | `uint256[n] _pubSignals` |
+| plonk    | `uint256[42] _proof` (9 points and 6 evaluations) | `uint256[n] _pubSignals` |
+| fflonk   | `bytes32[32] proof` (4 points and 16 evaluations) | `uint256[n] pubSignals` |
+
+`n` is the number of public signals of the circuit. If the circuit has no public signals, the array has one element that must be zero.
+
+The points of the proof are validated by the precompiled contracts. When a point is not valid, the precompiled contract consumes all the gas that it receives, so a contract that calls the verifier with untrusted proofs should limit the gas of the call. That limit must be high enough: if a precompiled contract runs out of gas the verifier returns `false`, without reverting, also for a valid proof.
+
+The size of the contracts grows with the number of public signals. If a verifier is over the contract size limit (24576 bytes), compile it with a low number of optimizer runs.
+
 ### 26. Simulate a verification call
 ```sh
 snarkjs zkey export soliditycalldata public.json proof.json
 ```
 
 We use `soliditycalldata` to simulate a verification call and cut-and-paste the result directly into the verifyProof field in the deployed smart contract in the remix environment.
+
+The parameters are generated in the format that the verifier of the curve of the proof takes.
 
 And voila! That's all there is to it :)
 
@@ -648,6 +716,17 @@ await wtnsCalculate(input, wasmFile, wtns, {memorySize: 0});
 
 
 
+
+### G2 point ordering in the Solidity verifier
+
+The exported Groth16 verifier for `bn128` expects the proof's `B` component in EIP-197
+order, which is the reverse of `proof.json`'s. `zkey export soliditycalldata`
+performs that swap for you, so its output can be passed to `verifyProof`
+directly. If you build the call by hand, see the note in the generated
+verifier above its `// B` block.
+
+The verifiers for `bls12381` follow EIP-2537 instead: the coordinates of `B` keep the
+order of `proof.json`. See [Verifiers for the BLS12-381 curve](#verifiers-for-the-bls12-381-curve).
 
 ## Further resources
 - [Announcing the Perpetual Powers of Tau Ceremony to benefit all zk-SNARK projects](https://medium.com/coinmonks/announcing-the-perpetual-powers-of-tau-ceremony-to-benefit-all-zk-snark-projects-c3da86af8377)

@@ -20,6 +20,7 @@
 import { getCurveFromName } from "./curves.js";
 import {  utils }   from "ffjavascript";
 const { unstringifyBigInts} = utils;
+import { word, g1Words, publicSignalsWords, wordsToArray } from "./solidity_utils.js";
 
 function i2hex(i) {
     return ("0" + i.toString(16)).slice(-2);
@@ -35,6 +36,8 @@ function p256(n) {
 export default async function plonkExportSolidityCallData(_proof, _pub) {
     const proof = unstringifyBigInts(_proof);
     const pub = unstringifyBigInts(_pub);
+
+    if (proof.curve == "bls12381") return plonkExportSolidityCallDataBls12381(proof, pub);
 
     const curve = await getCurveFromName(proof.curve);
     const G1 = curve.G1;
@@ -62,4 +65,19 @@ export default async function plonkExportSolidityCallData(_proof, _pub) {
     `${p256(proof.eval_s2)},` + 
     `${p256(proof.eval_zw)}]` + 
     `[${inputs}]`;
+}
+
+// In BLS12-381 a coordinate does not fit in a word. Each point is encoded as the precompiles
+// of EIP-2537 take it (4 words), so the proof is 9 points and 6 evaluations: 42 words
+function plonkExportSolidityCallDataBls12381(proof, pub) {
+    const words = [];
+
+    for (const name of ["A", "B", "C", "Z", "T1", "T2", "T3", "Wxi", "Wxiw"]) {
+        words.push(...g1Words(proof[name]));
+    }
+    for (const name of ["eval_a", "eval_b", "eval_c", "eval_s1", "eval_s2", "eval_zw"]) {
+        words.push(word(proof[name]));
+    }
+
+    return wordsToArray(words) + "," + wordsToArray(publicSignalsWords(pub));
 }

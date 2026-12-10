@@ -23,6 +23,8 @@ import { u32 } from "@noble/hashes/utils";
 import readline from "readline";
 import { ChaCha } from "ffjavascript";
 import crypto from "crypto";
+import fs from "fs";
+import * as fastFile from "fastfile";
 
 const _revTable = [];
 for (let i=0; i<256; i++) {
@@ -121,8 +123,12 @@ export function toPartialHash(hash){
     (res32[10] = hash.v5l), (res32[11] = hash.v5h);
     (res32[12] = hash.v6l), (res32[13] = hash.v6h);
     (res32[14] = hash.v7l), (res32[15] = hash.v7h);
+    // The number of bytes that are already compressed is a 64 bit number: the response of a
+    // ceremony of a power of 25 or more has more than 4 GB
+    const compressed = hash.length - hash.pos;
+    res32[16] = compressed % 0x100000000;
+    res32[17] = Math.floor(compressed / 0x100000000);
     res32[18] = hash.pos;
-    res32[16] = hash.length-hash.pos;
     return res;
 }
 
@@ -169,6 +175,52 @@ export async function sha256digest(data) {
     } else { // NodeJS
         return crypto.createHash("sha256").update(data).digest();
     }
+}
+
+/**
+ * A blake2b hasher of 64 bytes, to hash a lot of data. In Node.js it is the hasher of the crypto
+ * module, about 25 times faster than the JavaScript one. It only has update and digest: a hasher
+ * whose state is cloned or stored in a file must be created with blake2b.create.
+ */
+export function createFastBlake2b() {
+    if (!process.browser) {
+        let hasher;
+        try {
+            hasher = crypto.createHash("blake2b512");
+        } catch (err) {
+            // This Node.js is built with a library that does not have this hash
+        }
+        if (hasher) {
+            return {
+                update(data) {
+                    hasher.update(data);
+                    return this;
+                },
+                digest() {
+                    return new Uint8Array(hasher.digest());
+                },
+            };
+        }
+    }
+    return blake2b.create({ dkLen: 64 });
+}
+
+/**
+ * Returns a buffer with n copies of buff, one after the other
+ * @param {Uint8Array} buff
+ * @param {number} n
+ */
+export function repeatBuffer(buff, n) {
+    const res = new Uint8Array(buff.byteLength * n);
+    if (res.byteLength == 0) return res;
+    res.set(buff);
+    let filled = buff.byteLength;
+    while (filled < res.byteLength) {
+        const len = Math.min(filled, res.byteLength - filled);
+        res.copyWithin(filled, 0, len);
+        filled += len;
+    }
+    return res;
 }
 
 /**
@@ -241,6 +293,19 @@ export function byteArray2hex(byteArray) {
     }).join("");
 }
 
+// Checks that o is an array of n native BigInts.
+// It is used to validate the public signals after unstringifyBigInts, that only converts the strings
+// with a canonical decimal or hexadecimal number. Any other value must be rejected, because it would
+// not be parsed in the same way by the range check, by the encoding and by the application.
+export function isBigIntArray(o, n) {
+    if (!Array.isArray(o) || o.length != n) return false;
+    // Check every index, because every() skips the empty slots of a sparse array
+    for (let i = 0; i < n; i++) {
+        if (typeof o[i] !== "bigint") return false;
+    }
+    return true;
+}
+
 export function stringifyBigIntsWithField(Fr, o) {
     if (o instanceof Uint8Array)  {
         return Fr.toString(o);
@@ -257,5 +322,120 @@ export function stringifyBigIntsWithField(Fr, o) {
         return o.toString(10);
     } else {
         return o;
+    }
+}
+
+/*
+    Checks that a binary file (ptau, zkey, r1cs, wtns) has all the sections that it declares.
+
+    A file that is not complete, for example because its download was cut, makes a command read out
+    of the file, and in a file of the file system that read never ends. This function reads only what
+    the file has, and throws an error if a section is not complete.
+*/
+export async function assertCompleteBinFile(fileName) {
+    // In the browser a file name is an URL: the file would be downloaded twice, and it is read from
+    // memory, where a read out of the file is an error
+    if (process.browser && (typeof fileName === "string")) return;
+
+    const fd = await fastFile.readExisting(fileName);
+    try {
+        const notComplete = () => new Error(`${typeof fileName === "string" ? fileName : "File"}: The file is not complete. It is smaller than its sections`);
+
+        // The type (4 bytes), the version (4 bytes) and the number of sections (4 bytes)
+        if (fd.totalSize < 12) throw notComplete();
+        const nSections = await fd.readULE32(8);
+
+        // Every section has its id (4 bytes), its size (8 bytes) and its content
+        let pos = 12;
+        for (let i=0; i<nSections; i++) {
+            if (pos + 12 > fd.totalSize) throw notComplete();
+            pos += 12 + await fd.readULE64(pos + 4);
+            if (pos > fd.totalSize) throw notComplete();
+        }
+    } finally {
+        await fd.close();
+    }
+}
+
+/*
+    Runs fn and, if it fails, closes the files that fn has open and removes the ones that it created,
+    so that a partial output is not left behind. The error of fn is thrown again.
+
+    fn receives an object to register its files. Both functions return the same fd:
+        files.input(fd):  A file that fn reads. It is closed.
+        files.output(fd): A file that fn creates. It is closed and removed.
+
+    Only the registered files are touched: a file that fn did not get to create is not removed.
+
+    The files must be closed because Node.js throws an uncaught error when the garbage collector finds
+    a file that was left open (Node.js 26 does. Node.js 24 only warns).
+*/
+export async function cleanFilesOnError(fn) {
+    const inputs = [];
+    const outputs = [];
+    const files = {
+        input: (fd) => {
+            inputs.push(fd);
+            return fd;
+        },
+        output: (fd) => {
+            outputs.push(fd);
+            return fd;
+        },
+    };
+    try {
+        return await fn(files);
+    } catch (err) {
+        for (let i=0; i<inputs.length; i++) {
+            await closeFile(inputs[i]);
+        }
+        for (let i=0; i<outputs.length; i++) {
+            await discardFile(outputs[i]);
+        }
+        throw err;
+    }
+}
+
+/*
+    Runs fn and then closes the files that fn has open, also when fn returns early or fails.
+
+    fn receives a function to register each file that it opens: opened(fd) returns the same fd.
+    A file that fn closed itself is not a problem.
+*/
+export async function closeFilesWhenDone(fn) {
+    const fds = [];
+    try {
+        return await fn((fd) => {
+            fds.push(fd);
+            return fd;
+        });
+    } finally {
+        for (let i=0; i<fds.length; i++) {
+            await closeFile(fds[i]);
+        }
+    }
+}
+
+// Closes a file. It does not throw: the error to report is the one that caused the cleaning.
+async function closeFile(fd) {
+    try {
+        await fd.close();
+    } catch (err) {
+        // The file is already closed
+    }
+}
+
+// Closes a file and removes it. It does not throw either.
+async function discardFile(fd) {
+    try {
+        await fd.discard();
+    } catch (err) {
+        // The file can not be closed (it is already closed or a write failed), but it can still be removed.
+        // Only the files of the file system have a name. In the browser there is no file system.
+        try {
+            if (fd.fileName && fs.promises) await fs.promises.unlink(fd.fileName);
+        } catch (err2) {
+            // Nothing else can be done
+        }
     }
 }

@@ -29,10 +29,17 @@ import * as utils from "./powersoftau_utils.js";
 import * as keyPair from "./keypair.js";
 import * as binFileUtils from "@iden3/binfileutils";
 import * as misc from "./misc.js";
+import { assertValidPoints } from "./mpc_applykey.js";
 
 export default async function contribute(oldPtauFilename, newPTauFilename, name, entropy, logger) {
+    // If the contribution fails, the files are closed and the new file is removed
+    return await misc.cleanFilesOnError((files) => applyContribution(files, oldPtauFilename, newPTauFilename, name, entropy, logger));
+}
+
+async function applyContribution(files, oldPtauFilename, newPTauFilename, name, entropy, logger) {
 
     const {fd: fdOld, sections} = await binFileUtils.readBinFile(oldPtauFilename, "ptau", 1);
+    files.input(fdOld);
     const {curve, power, ceremonyPower} = await utils.readPTauHeader(fdOld, sections);
     if (power != ceremonyPower) {
         if (logger) logger.error("This file has been reduced. You cannot contribute into a reduced file.");
@@ -63,10 +70,11 @@ export default async function contribute(oldPtauFilename, newPTauFilename, name,
     curContribution.key = keyPair.createPTauKey(curve, lastChallengeHash, rng);
 
 
+    // The state of this hasher is stored in the contribution (partialHash): it has to be the JavaScript one
     const responseHasher = blake2b.create({ dkLen: 64 });
     responseHasher.update(lastChallengeHash);
 
-    const fdNew = await binFileUtils.createBinFile(newPTauFilename, "ptau", 1, 7);
+    const fdNew = files.output(await binFileUtils.createBinFile(newPTauFilename, "ptau", 1, 7));
     await utils.writePTauHeader(fdNew, curve, power);
 
     const startSections = [];
@@ -94,7 +102,7 @@ export default async function contribute(oldPtauFilename, newPTauFilename, name,
 
     if (logger) logger.info(misc.formatHash(hashResponse, "Contribution Response Hash imported: "));
 
-    const nextChallengeHasher = blake2b.create({ dkLen: 64 });
+    const nextChallengeHasher = misc.createFastBlake2b();
     nextChallengeHasher.update(hashResponse);
 
     await hashSection(fdNew, "G1", 2, (2 ** power) * 2 -1, "tauG1");
@@ -132,6 +140,7 @@ export default async function contribute(oldPtauFilename, newPTauFilename, name,
             if (logger) logger.debug(`processing: ${sectionName}: ${i}/${NPoints}`);
             const n= Math.min(NPoints-i, chunkSize );
             const buffIn = await fdOld.read(n * sG);
+            await assertValidPoints(curve, groupName, buffIn, sectionName);
             const buffOutLEM = await G.batchApplyKey(buffIn, t, inc);
 
             /* Code to test the case where we don't have the 2^m-2 component

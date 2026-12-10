@@ -73,6 +73,7 @@ export default async function importResponse(oldPtauFilename, contributionFilena
     if(!misc.hashIsEqual(contributionPreviousHash,lastChallengeHash))
         throw new Error("Wrong contribution. This contribution is not based on the previous hash");
 
+    // The state of this hasher is stored in the contribution (partialHash): it has to be the JavaScript one
     const hasherResponse = blake2b.create({ dkLen: 64 });
     hasherResponse.update(contributionPreviousHash);
 
@@ -102,7 +103,7 @@ export default async function importResponse(oldPtauFilename, contributionFilena
     if (logger) logger.info(misc.formatHash(hashResponse, "Contribution Response Hash imported: "));
 
     if (importPoints) {
-        const nextChallengeHasher = blake2b.create({ dkLen: 64 });
+        const nextChallengeHasher = misc.createFastBlake2b();
         nextChallengeHasher.update(hashResponse);
 
         await hashSection(nextChallengeHasher, fdNew, "G1", 2, (2 ** power) * 2 -1, "tauG1", logger);

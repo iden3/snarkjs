@@ -98,7 +98,7 @@ const commands = [
     {
         cmd: "powersoftau prepare phase2 <powersoftau.ptau> <new_powersoftau.ptau>",
         description: "Prepares phase 2. ",
-        longDescription: " This process calculates the evaluation of the Lagrange polinomials at tau for alpha*tau and beta tau",
+        longDescription: " This process calculates the evaluation of the Lagrange polynomials at tau for alpha*tau and beta tau",
         alias: ["pt2"],
         options: "-verbose|v",
         action: powersOfTauPreparePhase2
@@ -106,7 +106,7 @@ const commands = [
     {
         cmd: "powersoftau convert <old_powersoftau.ptau> <new_powersoftau.ptau>",
         description: "Convert ptau",
-        longDescription: " This process calculates the evaluation of the Lagrange polinomials at tau for alpha*tau and beta tau",
+        longDescription: " This process calculates the evaluation of the Lagrange polynomials at tau for alpha*tau and beta tau",
         alias: ["ptcv"],
         options: "-verbose|v",
         action: powersOfTauConvert
@@ -135,8 +135,10 @@ const commands = [
     },
     {
         cmd: "r1cs info [circuit.r1cs]",
-        description: "Print statistiscs of a circuit",
+        description: "Print statistics of a circuit",
+        longDescription: "Print statistics of a circuit.\nOptions:\n-ca or --checkadditions : Count also the constraints and the additions that the circuit has in plonk and fflonk",
         alias: ["ri", "info -r|r1cs:circuit.r1cs"],
+        options: "-verbose|v -checkadditions|ca",
         action: r1csInfo
     },
     {
@@ -159,16 +161,15 @@ const commands = [
     },
     {
         cmd: "wtns debug [circuit.wasm] [input.json] [witness.wtns] [circuit.sym]",
-        description: "Calculate the witness with debug info.",
+        description: "Calculate the witness with debug info",
         longDescription: "Calculate the witness with debug info. \nOptions:\n-g or --g : Log signal gets\n-s or --s : Log signal sets\n-t or --trigger : Log triggers ",
         options: "-get|g -set|s -trigger|t",
         alias: ["wd"],
         action: wtnsDebug
     },
     {
-        cmd: "wtns export json [witness.wtns] [witnes.json]",
-        description: "Calculate the witness with debug info.",
-        longDescription: "Calculate the witness with debug info. \nOptions:\n-g or --g : Log signal gets\n-s or --s : Log signal sets\n-t or --trigger : Log triggers ",
+        cmd: "wtns export json [witness.wtns] [witness.json]",
+        description: "Export a witness to a JSON file",
         options: "-verbose|v",
         alias: ["wej"],
         action: wtnsExportJson
@@ -244,12 +245,32 @@ const commands = [
     {
         cmd: "zkey export solidityverifier [circuit_final.zkey] [verifier.sol]",
         description: "Creates a verifier in solidity",
+        longDescription: "Creates a verifier in solidity, for the protocol and the curve of the zkey.\n\n" +
+            "verifyProof does not take the points as they are in proof.json. Use\n" +
+            "'zkey export soliditycalldata' to produce its arguments.\n\n" +
+            "The Groth16 verifier for bn128 expects the proof's B component in\n" +
+            "EIP-197 order ([x_im, x_re, y_im, y_re]) -- the reverse of\n" +
+            "proof.json's; see the note above the contract's `// B` block.\n\n" +
+            "The verifiers for bls12381 take every coordinate in two words, as\n" +
+            "EIP-2537 does, and the coordinates of B in the order of proof.json.",
         alias: ["zkesv", "generateverifier -vk|verificationkey -v|verifier"],
         action: zkeyExportSolidityVerifier
     },
     {
         cmd: "zkey export soliditycalldata [public.json] [proof.json]",
-        description: "Generates call parameters ready to be called.",
+        description: "Generates call parameters ready to be called",
+        longDescription: "Generates call parameters ready to be called.\n\n" +
+            "The parameters are written as the verifier of the protocol and the\n" +
+            "curve of the proof takes them, so this output can be passed to\n" +
+            "verifyProof directly.\n\n" +
+            "For Groth16 on bn128, the proof's B component is emitted in EIP-197\n" +
+            "order ([x_im, x_re, y_im, y_re]), which is the reverse of\n" +
+            "proof.json's. Building the call by hand from proof.json without\n" +
+            "swapping each G2 coordinate pair yields an off-curve point, and\n" +
+            "verifyProof then returns false for a proof that verifies fine\n" +
+            "off-chain.\n\n" +
+            "For bls12381, every coordinate is written in two words, as EIP-2537\n" +
+            "takes it, and the coordinates of B keep the order of proof.json.",
         alias: ["zkesc", "generatecall -pub|public -p|proof"],
         action: zkeyExportSolidityCalldata
     },
@@ -359,7 +380,7 @@ TODO COMMANDS
 
     {
         cmd: "zksnark setup [circuit.r1cs] [circuit.zkey] [verification_key.json]",
-        description: "Run a simple setup for a circuit generating the proving key.",
+        description: "Run a simple setup for a circuit generating the proving key",
         alias: ["zs", "setup -r1cs|r -provingkey|pk -verificationkey|vk"],
         options: "-verbose|v -protocol",
         action: zksnarkSetup
@@ -392,7 +413,7 @@ async function r1csInfo(params, options) {
 
     if (options.verbose) Logger.setLogLevel("DEBUG");
 
-    await r1cs.info(r1csName, logger);
+    await r1cs.info(r1csName, logger, {checkAdditions: !!options.checkadditions});
 
 
     return 0;
@@ -632,16 +653,18 @@ async function zkeyExportSolidityVerifier(params, options) {
 
     if (options.verbose) Logger.setLogLevel("DEBUG");
 
-    const templates = {};
+    // Templates are named verifier_<protocol>_<curve>.sol.ejs and are loaded with the
+    // key <protocol>_<curve>. The one that matches the zkey is selected when rendering.
+    let templatesDir = path.join(__dirname, "templates");
+    if (!(await fileExists(templatesDir))) {
+        templatesDir = path.join(__dirname, "..", "templates");
+    }
 
-    if (await fileExists(path.join(__dirname, "templates"))) {
-        templates.groth16 = await fs.promises.readFile(path.join(__dirname, "templates", "verifier_groth16.sol.ejs"), "utf8");
-        templates.plonk = await fs.promises.readFile(path.join(__dirname, "templates", "verifier_plonk.sol.ejs"), "utf8");
-        templates.fflonk = await fs.promises.readFile(path.join(__dirname, "templates", "verifier_fflonk.sol.ejs"), "utf8");
-    } else {
-        templates.groth16 = await fs.promises.readFile(path.join(__dirname, "..", "templates", "verifier_groth16.sol.ejs"), "utf8");
-        templates.plonk = await fs.promises.readFile(path.join(__dirname, "..", "templates", "verifier_plonk.sol.ejs"), "utf8");
-        templates.fflonk = await fs.promises.readFile(path.join(__dirname, "..", "templates", "verifier_fflonk.sol.ejs"), "utf8");
+    const templates = {};
+    for (const fileName of await fs.promises.readdir(templatesDir)) {
+        const m = fileName.match(/^verifier_([a-z0-9]+)_([a-z0-9]+)\.sol\.ejs$/);
+        if (!m) continue;
+        templates[`${m[1]}_${m[2]}`] = await fs.promises.readFile(path.join(templatesDir, fileName), "utf8");
     }
 
     const verifierCode = await zkey.exportSolidityVerifier(zkeyName, templates, logger);
@@ -924,7 +947,11 @@ async function zkeyNew(params, options) {
     if (options.verbose) Logger.setLogLevel("DEBUG");
 
     // Discard csHash
-    await zkey.newZKey(r1csName, ptauName, zkeyName, logger);
+    const res = await zkey.newZKey(r1csName, ptauName, zkeyName, logger);
+
+    // newZKey logs the error and returns -1 when it can not create the zkey, for example when
+    // the r1cs is not of the curve of the powers of tau
+    if (res === -1) return 1;
 
     return 0;
 }

@@ -164,7 +164,7 @@ export default async function verify(tauFilename, logger) {
     if (!res) return false;
 
 
-    const nextContributionHasher = blake2b.create({ dkLen: 64 });
+    const nextContributionHasher = misc.createFastBlake2b();
     nextContributionHasher.update(curContr.responseHash);
 
     // Verify powers and compute nextChallengeHash

@@ -20,11 +20,13 @@
 /* Implementation of this paper: https://eprint.iacr.org/2019/953.pdf */
 
 import * as curves from "./curves.js";
+import { isBigIntArray } from "./misc.js";
 import { utils }   from "ffjavascript";
 import { Keccak256Transcript } from "./Keccak256Transcript.js";
 import { Scalar } from "ffjavascript";
 
 const { unstringifyBigInts } = utils;
+import { isValidPoint, isValidScalar } from "./proof_validation.js";
 
 export default async function plonkVerify(_vk_verifier, _publicSignals, _proof, logger) {
     let vk_verifier = unstringifyBigInts(_vk_verifier);
@@ -38,21 +40,22 @@ export default async function plonkVerify(_vk_verifier, _publicSignals, _proof, 
 
     if (logger) logger.info("PLONK VERIFIER STARTED");
 
+    // The proof is checked as it is received, before its values are converted
+    if (!isWellConstructed(curve, _proof)) {
+        if (logger) logger.error("Proof commitments are not valid.");
+        return false;
+    }
+
+    if (!evaluationsAreValid(curve, _proof)) {
+        if (logger) logger.error("Proof evaluations are not valid");
+        return false;
+    }
+
     let proof = fromObjectProof(curve,_proof);
     vk_verifier = fromObjectVk(curve, vk_verifier);
 
-    if (!isWellConstructed(curve, proof)) {
-        logger.error("Proof commitments are not valid.");
-        return false;
-    }
-
-    if (publicSignals.length != vk_verifier.nPublic) {
-        if (logger) logger.error("Invalid number of public inputs");
-        return false;
-    }
-
-    if (!evaluationsAreValid(curve, proof)) {
-        if (logger) logger.error("Proof evaluations are not valid");
+    if (!isBigIntArray(publicSignals, vk_verifier.nPublic)) {
+        if (logger) logger.error("Public inputs are not valid.");
         return false;
     }
 
@@ -165,17 +168,19 @@ function fromObjectVk(curve, vk) {
     return res;
 }
 
+// The commitments of the proof must be reduced, in the curve and in the subgroup of order r.
+// They are checked as they are received.
 function isWellConstructed(curve, proof) {
     const G1 = curve.G1;
-    if (!G1.isValid(proof.A)) return false;
-    if (!G1.isValid(proof.B)) return false;
-    if (!G1.isValid(proof.C)) return false;
-    if (!G1.isValid(proof.Z)) return false;
-    if (!G1.isValid(proof.T1)) return false;
-    if (!G1.isValid(proof.T2)) return false;
-    if (!G1.isValid(proof.T3)) return false;
-    if (!G1.isValid(proof.Wxi)) return false;
-    if (!G1.isValid(proof.Wxiw)) return false;
+    if (!isValidPoint(curve, G1, proof.A)) return false;
+    if (!isValidPoint(curve, G1, proof.B)) return false;
+    if (!isValidPoint(curve, G1, proof.C)) return false;
+    if (!isValidPoint(curve, G1, proof.Z)) return false;
+    if (!isValidPoint(curve, G1, proof.T1)) return false;
+    if (!isValidPoint(curve, G1, proof.T2)) return false;
+    if (!isValidPoint(curve, G1, proof.T3)) return false;
+    if (!isValidPoint(curve, G1, proof.Wxi)) return false;
+    if (!isValidPoint(curve, G1, proof.Wxiw)) return false;
     return true;
 }
 
@@ -183,17 +188,15 @@ function checkValueBelongToField(curve, value) {
     return Scalar.geq(value, 0) && Scalar.lt(value, curve.r);
 }
 
-function checkEvaluationIsValid(curve, evaluation) {
-    return checkValueBelongToField(curve, Scalar.fromRprLE(evaluation));
-}
-
+// The evaluations of the proof must be reduced. They are checked as they are received,
+// because they are reduced when they are converted to elements of the field.
 function evaluationsAreValid(curve, proof) {
-    return checkEvaluationIsValid(curve, proof.eval_a)
-        && checkEvaluationIsValid(curve, proof.eval_b)
-        && checkEvaluationIsValid(curve, proof.eval_c)
-        && checkEvaluationIsValid(curve, proof.eval_s1)
-        && checkEvaluationIsValid(curve, proof.eval_s2)
-        && checkEvaluationIsValid(curve, proof.eval_zw);
+    return isValidScalar(curve, proof.eval_a)
+        && isValidScalar(curve, proof.eval_b)
+        && isValidScalar(curve, proof.eval_c)
+        && isValidScalar(curve, proof.eval_s1)
+        && isValidScalar(curve, proof.eval_s2)
+        && isValidScalar(curve, proof.eval_zw);
 }
 
 function publicInputsAreValid(curve, publicInputs) {

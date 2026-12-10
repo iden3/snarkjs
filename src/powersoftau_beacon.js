@@ -69,6 +69,7 @@ export default async function beacon(oldPtauFilename, newPTauFilename, name,  be
 
     curContribution.key = await utils.keyFromBeacon(curve, lastChallengeHash, beaconHash, numIterationsExp);
 
+    // The state of this hasher is stored in the contribution (partialHash): it has to be the JavaScript one
     const responseHasher = blake2b.create({ dkLen: 64 });
     responseHasher.update(lastChallengeHash);
 
@@ -100,7 +101,7 @@ export default async function beacon(oldPtauFilename, newPTauFilename, name,  be
 
     if (logger) logger.info(misc.formatHash(hashResponse, "Contribution Response Hash imported: "));
 
-    const nextChallengeHasher = blake2b.create({ dkLen: 64 });
+    const nextChallengeHasher = misc.createFastBlake2b();
     nextChallengeHasher.update(hashResponse);
 
     await hashSection(fdNew, "G1", 2, (2 ** power) * 2 -1, "tauG1", logger);
