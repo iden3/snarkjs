@@ -88,7 +88,7 @@ snarkjs powersoftau new bls12381 14 pot14_0000.ptau -v
 
 The `new` command is used to start a powers of tau ceremony.
 
-The first parameter after `new` is the curve of the ceremony. Two curves are supported: `bls12381` (BLS12-381) and `bn128` (BN254). This guide uses `bls12381`.
+The first parameter after `new` is the curve of the ceremony. Two curves are supported: `bls12381` (BLS12-381) and `bn128` (BN254). This guide uses `bls12381`, which is the recommended curve. `bn128` is not considered safe anymore and is kept only for backwards compatibility: do not use it to start new projects.
 
 The curve is fixed here for everything that follows: the circuit has to be compiled for the same curve (step 10), and the keys, the proofs and the verifiers are of that curve.
 
@@ -175,13 +175,48 @@ Under the hood,  the `prepare phase2` command calculates the encrypted evaluatio
 
 Instead of running the steps 1 to 7, you can use the prepared (phase2) ptau file of a public ceremony. A ptau file only works with circuits compiled for its curve.
 
-**BLS12-381**
+**BLS12-381 (recommended)**
 
-The powers of tau ceremony for `bls12381` is in progress. Its prepared ptau files will be listed here when it finishes.
+BLS12-381 is the standard curve for new projects.
 
-Until then, the file that you create in the steps 1 to 7 is enough to follow this guide and to test your circuits. Do not use it in production: its contributions are only the ones that you make here.
+Prepared (phase2) Ptau files for bls12381 with 8 contributions can be found here:
 
-**BN128 (BN254)**
+
+| power | maxConstraints | file      |  hash |
+|-------|----------------|-----------|-------|
+|   8   |     256        | [pot28_bls12381_0008_prepared_08.ptau](https://circom.info/pot28_bls12381_0008_prepared_08.ptau)  | fffe843b208aed905267ff0bd32e7751e61355017f3b8a98e2b23f9a6ad76ad07dc0c6ba4a8b489ad3556420352e0dcdc369fd1ddd9c3a5078e074a5ec9cb97f |
+|   9   |     512        | [pot28_bls12381_0008_prepared_09.ptau](https://circom.info/pot28_bls12381_0008_prepared_09.ptau)  | a9c9527834190085bbe68914c43cb271886ee149c40396c2e0a1fe45db2f73044d3892dd09325beceac2854923b1fe0fbd5cc2a1d6393ee8a3c0d2f825c7c4af |
+|   10   |     1k        | [pot28_bls12381_0008_prepared_10.ptau](https://circom.info/pot28_bls12381_0008_prepared_10.ptau)  | adc12d7c0de2154234a8df11b72d91e57dc46bb4eef7c077ead2aea39e479d70fbbd43878b283190be2d2217903ac238778d58906afb50e64dbe8948939de20b |
+|   11   |     2k        | [pot28_bls12381_0008_prepared_11.ptau](https://circom.info/pot28_bls12381_0008_prepared_11.ptau)  | 27c8b1c1b87fc0114177b5e6e29c1e23ccc45797cd30ad58611faca30ad099778cff45b2cb3cdc535467ca987d4c71ff0075a2a7a285a5a2b5b8be865e2ae691 |
+|   12   |     4k        | [pot28_bls12381_0008_prepared_12.ptau](https://circom.info/pot28_bls12381_0008_prepared_12.ptau)  | 195a798f0f3ba1554a8602d95a0d3b463b908e825a0209f210624ab6a0f629efcd7921477a9f9fb1ba487bcdc47292db64d773cf62b5883afbc94c3eb31667b7 |
+|   13   |     8k        | [pot28_bls12381_0008_prepared_13.ptau](https://circom.info/pot28_bls12381_0008_prepared_13.ptau)  | 4cd7447f677be4c34f068929f0c0324cda44bc843646d7439d1548d2149d2829e968a3cb8faf5c4840a3950b76a414f0768958c306a3060772322164b5086f4f |
+|   14   |     16k        | [pot28_bls12381_0008_prepared_14.ptau](https://circom.info/pot28_bls12381_0008_prepared_14.ptau)  | c74e0651cacee1b36aa895a3473411382247ecd62e1c41a8ab0dc608d7e34821012be81e0fc749bc7094ffece53012c2292ffcaf0b999634e11cb347dde92b83 |
+|   15   |     32k        | [pot28_bls12381_0008_prepared_15.ptau](https://circom.info/pot28_bls12381_0008_prepared_15.ptau)  | f670182192974e733793a57e9e04ef580a84160a6a7e2aa9bb51fd68be08aca538e1be90c3948b774ae12ee23ecee4dd4662ea25ec6589cbaa691a025f95590a |
+|   16   |     64k        | [pot28_bls12381_0008_prepared_16.ptau](https://circom.info/pot28_bls12381_0008_prepared_16.ptau)  | 184911c768ad823b5bd5013a62b1c4a1f7daf1aada4e39f3a423adec7a8061aedb9e9f22fb27d177b30840868135aa21485c81d5e8f170e31e302d23443cfed2 |
+|   17   |     128k        | [pot28_bls12381_0008_prepared_17.ptau](https://circom.info/pot28_bls12381_0008_prepared_17.ptau)  | 92abbeb7850d68100ffdeb4d473c3e5cc46a096befe7d0d5376b6bf8b0747549b1a2ae6f8cf77fe5a9b655393a6ca8bdf9ba11043b53da26e1a69de3b9c83fd4 |
+|   18   |     256k        | [pot28_bls12381_0008_prepared_18.ptau](https://circom.info/pot28_bls12381_0008_prepared_18.ptau)  | 578c0841870ec3de4a630714a1702315422880d1cbafb577c416c0e73f87324575179039055d125d43a300f3ab5619bfcd1c9455efc0589be15b4ada29a6c435 |
+|   19   |     512k        | [pot28_bls12381_0008_prepared_19.ptau](https://circom.info/pot28_bls12381_0008_prepared_19.ptau)  | 626f318613f37f5bd725189851d40a3c705480b27425b2820cff436ee5cc90ef1c15d1f113d2825c6b6d916e951f1299ea3c379fa356e9fd1eed9ef193a846c5 |
+|   20   |     1M        | [pot28_bls12381_0008_prepared_20.ptau](https://circom.info/pot28_bls12381_0008_prepared_20.ptau)  | 2d4998e4963b7859c9ae5c891ac76b361a9a8c7d98cbc4040dbde66a7549ca11c4c810151dccbcac08a5c68c067df3773821351557d6b5b13aac3e66cddb99ff |
+|   21   |     2M        | [pot28_bls12381_0008_prepared_21.ptau](https://circom.info/pot28_bls12381_0008_prepared_21.ptau)  | 6fe9b4e878ed1bbaf382ea1e37c441875048e66656ec1cfb7f1966b6be088ab032460050f5098c188410e0f6853dec8a5be1c0d7d46e822303e87a4565328f5f |
+|   22   |     4M        | [pot28_bls12381_0008_prepared_22.ptau](https://circom.info/pot28_bls12381_0008_prepared_22.ptau)  | 66eb2663b0d1caba47952a951087e2718bec9fac8ee2b7ed55c865d9cb9383c4f55c229d722b3a321714cdd59e687d9f8532c75e0c187964c846cc73286ad43b |
+|   23   |     8M        | [pot28_bls12381_0008_prepared_23.ptau](https://circom.info/pot28_bls12381_0008_prepared_23.ptau)  | 4287d386af8771552358a7405f36302e568d008eb2463915cbd4c908d13658db2bafdced7b089397f5f39569c391231e55f141afc9ed71fac0062fc214322536 |
+|   24   |     16M        | [pot28_bls12381_0008_prepared_24.ptau](https://circom.info/pot28_bls12381_0008_prepared_24.ptau)  | 1cd54384db8f8401731d57dcad137bd08f2710be7c9644efbe160b092a73403cfd0aaf503fdc075545ed6ae613f76b7962d16bc8584154eac0f68fa48b7be3d4 |
+|   25   |     32M        | [pot28_bls12381_0008_prepared_25.ptau](https://circom.info/pot28_bls12381_0008_prepared_25.ptau)  | 9e3979ac50cbb10f86d2fc46dcb4b5cb0005391d954d15fde23dc234d439f79f058eabd9368d3b718890e65d0e955ebae4b520f9e12f02ec4edd74c9c7a4e375 |
+|   26   |     64M        | [pot28_bls12381_0008_prepared_26.ptau](https://circom.info/pot28_bls12381_0008_prepared_26.ptau)  | eca8a39f0ab90e96f4efe95d5d126b94d4fb6c73e09ec558eca03b8b9e4f2c4055772600db8ecf97c38ac909f6e41d4115f25b71731126957179412cbf728047 |
+|   27   |     128M        | [pot28_bls12381_0008_prepared_27.ptau](https://circom.info/pot28_bls12381_0008_prepared_27.ptau)  | ca7472c7a55deb5c2b392fb6bb3a551d1c7fa833b448fdff1ca2e934f9cd002d6bb03489617fc094d80314048984f657e5df8428a0d96f0730ceed6a059a99bf |
+|   28   |     256M        | [pot28_bls12381_0008_prepared.ptau](https://circom.info/pot28_bls12381_0008_prepared.ptau)  | 81c5bb7715c484f863a9a7e2ffe8341392e2505db0db08f5aa24a663b002d764633bedfff39d5eb240993ade6a60a7728baeaca26302b2a8a9b47b668c1e3a76 |
+
+There is a file truncated for each power of two.
+
+The complete file is [pot28_bls12381_0008_prepared.ptau](https://circom.info/pot28_bls12381_0008_prepared.ptau) which includes 2**28 powers.
+
+And its blake2b hash is:
+
+81c5bb7715c484f863a9a7e2ffe8341392e2505db0db08f5aa24a663b002d764633bedfff39d5eb240993ade6a60a7728baeaca26302b2a8a9b47b668c1e3a76
+
+**BN128 (BN254) - deprecated**
+
+> **Warning:** the BN128 (BN254) curve is not considered safe anymore: the improved attacks on its pairing (TNFS) reduce its security from the intended 128 bits to about 100 bits. Starting new projects with this curve is discouraged. These files are kept only for backwards compatibility with existing circuits. Use the BLS12-381 files above for new projects.
 
 Prepared (phase2) Ptau files for bn128 with 54 contributions and a beacon can be found here:
 
@@ -214,7 +249,7 @@ There is a file truncated for each power of two.
 
 The complete file is [powersOfTau28_hez_final.ptau](https://circom.info/powersOfTau28_hez_final.ptau) which includes 2**28 powers.
 
-And it's blake2b hash is:
+And its blake2b hash is:
 
 55c77ce8562366c91e7cda394cf7b7c15a06c12d8c905e8b36ba9cf5e13eb37d1a429c589e8eaba4c591bc4b88a0e2828745a53e170eac300236f5c1a326f41a
 
