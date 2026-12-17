@@ -517,7 +517,10 @@ function askEntropy() {
 function getRandomBytes(n) {
     let array = new Uint8Array(n);
     if (process.browser) { // Supported
-        globalThis.crypto.getRandomValues(array);
+        // A browser gives 65536 bytes at most in each call
+        for (let i=0; i<n; i+=65536) {
+            globalThis.crypto.getRandomValues(array.subarray(i, Math.min(n, i + 65536)));
+        }
     } else { // NodeJS
         crypto__default["default"].randomFillSync(array);
     }
@@ -1357,6 +1360,94 @@ async function getCurveFromName(name, options) {
     along with snarkJS. If not, see <https://www.gnu.org/licenses/>.
 */
 
+/*
+    Hashes of the first challenge of a ceremony (the one where every point is the generator),
+    by curve and power of the ceremony.
+
+    This file is generated. To calculate the hashes again: node scripts/first_challenge_hashes.js
+*/
+var firstChallengeHashes = {
+    bn128: {
+        1: "e809c07e01ec4d01624089c1f4009ec9ba62964e9056113d2fa6f3bfdf29ff2cc4ebcda749cd53327598cb0caac7dbe3b50cda3f75c64f87845ce6345fd964e4",
+        2: "cbe18de1dbb2c768cc2516accddf9c75fd5e082e6e57a6a1e3d10371ec9584c23d094a5ff2db25f5aa7ca42ba1391d1b28ab3218984c9766ae496c8781457b52",
+        3: "45f580c564b26059f533418e8c0cbdbcdd73543f221bfa741c1a5eeb71b0c2cd4ab44f2f0600f3d7ba93203f9b04e2de3f325a88d0cdfcd902b08b85e071a471",
+        4: "2054432085403180e1678602c83562f1f4ddefafb4b9e7171b53070455a4cc6db11b2e5bfe5e89c0cb9ab4a7b3b9fd5a17bad62ad5ba013c34e7dd2fbb4f143b",
+        5: "29bb480744aa1a5b6ca7de75bc5dca1f6881eefd874eb1e7c2701ade16bb1cb2af840ad29c60a7a9784ec4485ba2edfb5e92acab96484572b45c7e70002ee51c",
+        6: "b2109ce5808995fbcd80712eabdbf6f5068841065d329308437e684d41496f8c431b9faf854c487694c3dcac03613078ba00c055795c5a49a96f5ad0a9065bc8",
+        7: "e71f759938e4ffde9f94d238a3f25fc55b42aacb4bc330b822e49dff524b5420d6181c6c1b8dbdacf84f2556ce5c3f608db0fe473101bf071358089a4346485f",
+        8: "219cd1f3eab9d2a70ebec1e89ce41ade8d761eb39fd6702acda5776283026ac881746beac81c214b887e9102e84c8341824fd983f4e7df844d150ddf5fd2fe48",
+        9: "0d8118d8d038768c26c9439251627e2a19293bf0f18cf95c7642d2f8d736e739668138aaf900709eedb1b0502a7577abe16644ee80313b09a7f05c621980083f",
+        10: "95f0b4499e50f8da383b0d74c174c1698bdffe1b35066754005889a147849bbf8d64ff6c989bd89a4736b569a99a1c83a50dc181e9fe1d4d23d1888a98b3157e",
+        11: "e778ddf57120714d0a7a884113aac0db0c37dee0d580dcb4b3794fe5b2b68875c32f02759a860990bec44cbd38a86feaabea62ea9a0b682b3c076003c80042fd",
+        12: "9e63a5f62b96538daaed2372481920d1a40b91959ea38ef9f5f6a3033b8865160710d067c09d09615f928ea517bcdf49ad75abd2c8340b400e3b18e968b4ffef",
+        13: "b149df2329d37dee14a2a9c9ddcd0eb8e1fb6a5af5dcbdd4f46a10e0176dac306257919995193c2cb067c4677138f506341dc2d3279dc0204fcc2e9d14390581",
+        14: "bc0bde7980381fa642b2097591dd83f1ed15b003e15c35520af32c95eb5191492a6f3175215635cfc10e6098e2c612d0ca84f1a9f90b5333560c8af59b9209f4",
+        15: "eca6f514b89180fcfc6bf9f881a5670c45419054f1f6fec93628d6d1bf995fbf677d427cd40a7c05ebb14fe5ee96aff2b4994dc0e2904852b408a9e7fe36a02e",
+        16: "e27d7e51abd16bb3c46609c75e963b5fdbe25b00c0b93a4c528b569ad4b50fdad9926ff2781f4baefac213db214f30afe681f7be5c1f973cc567c817e871f958",
+        17: "d27bebee8c0abf5066dd8742fa7de8c454bea04a8afad209d51f58ec16bcea9e02b2774d6d408b4a71af1986203a7ed7d9d2d6d5fb7c5318b8d58183a15b9706",
+        18: "c3f903071060d9282ea4d31ef85d9dbd05f865dedb78cb138f740796091ffcd5d61ca255535fffd7df21669f04534057a3985a51f0de7909ed950d699f0e57bd",
+        19: "960060531a46ce7980c117badf032684e3adc78866b7bf7b26b34cb1165df31d8ffdf7de6dd3e902839afe451da673adcea5259fd968b7135b867bad2760ceb2",
+        20: "3393605118d83c21a2a1763bec8ebf7a6076c7546b4bbf01e35e71faad0214cf18fa19b6053dfd1102454d05754b1b21873da78e0d5d66be1f74169de3963011",
+        21: "d27e24afa6f9d22893b893924ab301023e558340a2f0fe360497061d7f91a659d6bcd23467668ad92f65fb2998da8690014a8341cc795253cec84fb87fe195b8",
+        22: "5b4d52085c949b60ab5060c93196dc51b2dc629c4dcfc5d1fdb9466e3c6c052bd1f9bada6ee24a60c0474017b7c08f51fce83c75845fb489547aa9453e256cf6",
+        23: "da01c213149ff5065924f3ade76df2ec6ae7bb941ab4ffe25e3e2d1ae9f0474faebb201bddef89d841692d71e10f3f7a3d0ffe5ce2b6162d8b692b95c28b4039",
+        24: "adc423b1cd43ea5a40601c30364febdcdf4796f0ffc56c01e1f64019146e60f9c9b68c75f1e36e275c336acbee5632f69569c9f2267dfda4ad59dcb15b8f3e84",
+        25: "661de6f41b1150ac7448085558e5ecdaae345272e662da9851b0ff3816901a2b2141722a38a35a314b41a53abba15f7198f30c57891111864081aa38d3012a5b",
+        26: "5140c98bda53f8c1fc3a25d574c409d5de41561b585b4224ab5ed369a98f2e41389c39c83b47470701e52261fa199918666181be3855d33e2ef19377365b038b",
+        27: "36bcd31f9d5ed309ded4a17ee8279e34eceec40b56be88e2fb604aebe2c714bafbf99218e7269f20ec3392bab9d45f5198b826c94bd3d3c2d780f46dfd65be67",
+        28: "93da91920d5a54a8a0fde55cd9dc3a10c4f3eef768b62c0948741370864254b4c1920f3f29d4ebc0ef3acecf2e2db63a755713d77e1ed77347a56fbc317c7a93",
+    },
+    bls12381: {
+        1: "672271a0af0bd2f304cb1d94cd942d2fdfe601802d16064214b604267aaca7dda49ed4e7531cab98df6a086f62ec6985067c7d72d8e6228580177a9780760043",
+        2: "2f7f0168c2abae719676c6da38e935972873ab7368b24113b883f24b449a48e8bab27e32c282016b616ca89b20c10bd318a5f5f636ca5f30347ef16433b61f94",
+        3: "22691f7f7ed9a36b2c8774d331c3f25679637549953ebff849209fedd6c44d27ca8341d6416de0083d45b750ea83b292313a614a8ff2d9b796e56fcd821b1ab0",
+        4: "351f5c7d2398a94d8a219a3603dbdcbda8a67123d511e01b9c225df024e0f202a2414ed48ad78579517f0945482965dbe6239fbff90d4ea85a47879641c2320e",
+        5: "54577dd7ca868fd143db1b7cc47c011d9969b86c726dc9d4086a7ee1c15d724fe4cb790f50ede2903c4d7b67c00576098f6c4d2c9cf1523545919d3699c83707",
+        6: "226b0f10697d8c788faffd21187262f1de9e795f9995a0027471db681c5c9bdca14b6d3f6c0303245d696a4669751b189af4e7383247772b34e66e574c2c3f67",
+        7: "fdf07f7d01e8b6ebc15ca00f5239295fa06a27a7aef77272b5b926168c98a3ee079500cdae16fc51013b0d6b30207ffa7c8721c3660ebb7363efa1840278543a",
+        8: "2a57c9ed01cb0fd9502936c5d5d8c86cbe7653a8fde23e116d0cedbe609f1c03d76e167dc8e48eb7793929f4db72b40a05edb79b8b20074309ad607b39b0c720",
+        9: "a8521f7af2343c8519b4a9b8350a887cc353f70dc3db56f2eeeec935a6348a96b8745b81fc69661c2e4d232d205cf7946969b9b186b43b90f3f2b057f12b9daa",
+        10: "96f312681511bd8f29476cff6ad5042cd8fcb2dd19f6f2fb675f64396d76d5fa524c5bb5c8db46496a45fe8cf78d5a860e16a1dd4783a27f6f453dc0e853a7e9",
+        11: "6d52cf8283fb5b289da8f0d37c93046fba417660fb73dce45aab7bfb16a74f99e2f94b64161823e6a9af7f089054574eb1fbb6cb67dada98a56f8589c7b6b169",
+        12: "37093325ac327a60b4b9512112b96771b8d17be136dcf0b4d61ece67414df8f0f1932706478094b9df867d0586acd3d2d13a685b8fe1d78506f5cd61f8982e2a",
+        13: "c93aa3e05fc2bccf14a8bae893b0cfbc83eebb2f628c366dbe7407b37798f7c273e1308190642fd0ed3a55039cf701e65182189de5ee8375a62fa62dac11cf08",
+        14: "30d9dacc89766e9d985ec7a2d8d8c16b9c3d308f016a9a47cfd7bcc41a07ceeef4b8c2d4345ebe31256055dc82e8644adb7d8941136b6e90da6eaa0a7aae4211",
+        15: "846b0f0e50b04ebd9e12c388097af1225a708bf0c55d5756fcf38fff1fa92beb3db66f02718c8301442a5e062ed800d2cfa58135250d6118e2762f94d23959e5",
+        16: "904724d30c4bc7a0226e2be132d5d5182b5b3036af113d67196015192eb532ca09530d728637ca908760bdfc73bbadafb77e0d26381bfa22a0f7a4020cd2ca6b",
+        17: "95216682d962dc097a1b97abfa5d9c67a2affcdaf1c9cd8e0d6627c435091443f7300880142675eb02f046355fbd7ecba7b5b7e42e7ac606d85df339ad0d47e9",
+        18: "586762ae029648c8a971963de45c6709c026204dcfa929968d7d8ba8a0991706cfe3dfcf55455cf38e62826393654078b511f16fb65e568ba771f96d355dea86",
+        19: "fe0402ceac5016f534c6d449329a205c9873e4114f2f31f0449ee486b59649cc4d2b962da03d9865ffc92219180357136978afad9c705394a73b1e1d47112846",
+        20: "6f018418fd29f043bc0ffaa609be42d0586f6bc14826292d1cf4bf56a1992423c6cb69e4724e021a6d2a5843b6993e5515f233afe67074a4f69c35050769a27a",
+        21: "ce00f2100dd876fdff8dd824f55307bcb72d724f29ff20b9e0760f3a65e5588a65eaed57cbc61697111ae1f4cc7da2e62a85311c2ae683a041fb872b891c68dc",
+        22: "c3d131d1f6524af670aedb4ef0c4e636d7e0d6a18740ef8b4551c2854ceca1fbe8aad24ab086088cacea9515e6e3ba8745b32a1b0af3143d7ef74f9340e26c7f",
+        23: "921855d7d8702daa81a6ddff90e62fef818666566aa2bc8b4171bc05e2d09302b6de194e141138db4dc47c54e34c1bad9457b951b70b8fae6b2fc681a45513b5",
+        24: "b2cd5d53aac5fd63c7a81426f1278b58a3b0a8efe0bd250689d563059b8d24257b4a742ae6e56031b37940b458163fea61fb7904e9a1eafdd4b6b46e1d1f585d",
+        25: "54840b92054e51b8bca445ae2080917677f1c3f4ba253691f5186251db2f048955cd808005d2e2e053d6e50ceb6e7925a18b8136e86e5255f5ab27f032006b3a",
+        26: "cdcca8f7487477c3e76402659e31da1ab9654edac37d101d5394febfa4b143c43b65b075171ee51f5cd29927ed9735a583a88dc8722bc16e1457838629db6e6b",
+        27: "310750eece83e243cb0a869cc2644bd6f90156f21b4af31e283c98554c2ff7acc9a43bfb96fb5c5016e0ddecb3614dd362f29ee6bdef71633b9b382fabea52ef",
+        28: "b8e04177cf3afbe1c815fa7b70f6e84b729c3b62282d1aa381e3ece77458ddbf3727b0fb3ef299d6a6a337c58d606117ae988efe2359f1f2e69ec6cc8bfd96a6",
+    },
+};
+
+/*
+    Copyright 2018 0KIMS association.
+
+    This file is part of snarkJS.
+
+    snarkJS is a free software: you can redistribute it and/or modify it
+    under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    snarkJS is distributed in the hope that it will be useful, but WITHOUT
+    ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+    or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public
+    License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with snarkJS. If not, see <https://www.gnu.org/licenses/>.
+*/
+
 async function writePTauHeader(fd, curve, power, ceremonyPower) {
     // Write the header
     ///////////
@@ -1646,9 +1737,26 @@ async function writeContributions(fd, curve, contributions) {
 // The points of a section are written and hashed in blocks of this number of points
 const POINTS_PER_BLOCK = 1 << 16;
 // Number of points between two messages of progress
-const POINTS_PER_LOG = 1 << 24;
+const POINTS_PER_LOG$1 = 1 << 24;
 
+/*
+    Hash of the first challenge of a ceremony: the one where every point is the generator.
+
+    It only depends on the curve and on the power of the ceremony, and calculating it means hashing
+    the whole challenge (155 GB for bls12381 and a power of 28), so the hashes of the usual ceremonies
+    are taken from a table. See powersoftau_first_challenges.js
+*/
 function calculateFirstChallengeHash(curve, power, logger) {
+    const hashes = firstChallengeHashes[curve.name];
+    if (hashes && Object.prototype.hasOwnProperty.call(hashes, power)) {
+        return hex2ByteArray(hashes[power]);
+    }
+
+    return computeFirstChallengeHash(curve, power, logger);
+}
+
+// Calculates the hash of the first challenge by hashing all of it
+function computeFirstChallengeHash(curve, power, logger) {
     if (logger) logger.debug("Calculating First Challenge Hash");
 
     // The challenge of a power of 28 has more than 100 GB
@@ -1684,7 +1792,7 @@ function calculateFirstChallengeHash(curve, power, logger) {
         for (let i=0; i<n; i+=blockSize) {
             const nPoints = Math.min(blockSize, n-i);
             hasher.update(nPoints == blockSize ? bigBuff : bigBuff.subarray(0, nPoints*buff.byteLength));
-            if ((logger)&&((i%POINTS_PER_LOG) == 0)&&i) logger.debug(`Initial hash: ${i}/${n}`);
+            if ((logger)&&((i%POINTS_PER_LOG$1) == 0)&&i) logger.debug(`Initial hash: ${i}/${n}`);
         }
     }
 }
@@ -1762,7 +1870,7 @@ async function newAccumulator(curve, power, fileName, logger) {
         for (let i=0; i<n; i+=blockSize) {
             const nBlock = Math.min(blockSize, n-i);
             await fd.write(nBlock == blockSize ? buffBlock : buffBlock.subarray(0, nBlock*buffPoint.byteLength));
-            if ((logger)&&((i%POINTS_PER_LOG) == 0)&&i) logger.log(`${sectionName}: ${i}/${n}`);
+            if ((logger)&&((i%POINTS_PER_LOG$1) == 0)&&i) logger.log(`${sectionName}: ${i}/${n}`);
         }
         await binFileUtils__namespace.endWriteSection(fd);
     }
@@ -2083,6 +2191,15 @@ async function importResponse(oldPtauFilename, contributionFilename, newPTauFile
 */
 const sameRatio$1 = sameRatio$2;
 
+// Points that a thread processes in each of its tasks, at most. The multiexp of a thread is as fast
+// for any number of points between 2^14 and 2^18, and with small tasks the work is shared better
+// between cores of different speeds and less memory is in use.
+const MAX_POINTS_PER_TASK = 1 << 16;
+// With less points, a task takes longer to start than to run
+const MIN_POINTS_PER_TASK = 1 << 10;
+// Number of points between two messages of progress
+const POINTS_PER_LOG = 1 << 22;
+
 async function verifyContribution(curve, cur, prev, logger) {
     let sr;
     if (cur.type == 1) {    // Verify the beacon.
@@ -2184,12 +2301,63 @@ async function verifyContribution(curve, cur, prev, logger) {
     return true;
 }
 
-async function verify(tauFilename, logger) {
-    let sr;
+/*
+    Verification of a powers of tau file. N = 2^power, and tau, alpha and beta are the secrets of the
+    last contribution, whose points tau*G1, tau*G2, alpha*G1, beta*G1 and beta*G2 are in the file.
 
-    const {fd, sections} = await binFileUtils__namespace.readBinFile(tauFilename, "ptau", 1);
+    1. The contributions. Each one is checked against the previous one with its public key.
+
+    2. The powers (sections 2 to 6). With random scalars r_i of 32 bits, a multiexp of each section gives
+
+            R1 = sum r_i*P_i      R2 = sum r_i*P_(i+1)       i < 2N-2      P_i: points of tauG1
+            A  = sum r_i*P_i      B  = sum r_i*Q_i           i < N         Q_i: points of tauG2
+            SA = sum r_i*X_i      SB = sum r_i*Y_i           i < N         X_i, Y_i: alphaTauG1, betaTauG1
+
+       and four pairings check that R2 = tau*R1 (so P_i = tau^i*G1, because P_0 = G1), that B is A in G2
+       (so Q_i = tau^i*G2), that SA = alpha*A and that SB = beta*A.
+
+    3. The Lagrange evaluations (sections 12 to 15). The level p of a section has the n = 2^p points
+       L_j(tau)*P (or alpha*, beta*) where L_j is the Lagrange polynomial j of the domain of the
+       n-th roots of unity. tauG1 has the levels 0..power+1 and the others 0..power.
+
+       3.1 Links. The points of the levels 0..power are tied to the same points of the other sections
+           and, each level p, to the next level of tauG1, with random scalars r_j of 32 bits:
+
+            S1 = sum r_j*L12_j    S2 = sum r_j*L13_j    SA = sum r_j*L14_j    SB = sum r_j*L15_j
+            E  = sum r_j*L12'_2j  (the even points of the level p+1 of tauG1)
+
+           2*E = (tau^n + 1)*S1 in each level, because L'_2j(x) = L_j(x)*(x^n + 1)/2. And with the
+           sums of all the levels, S2 is S1 in G2, SA = alpha*S1 and SB = beta*S1.
+
+           With them, all the levels of all the sections are right if the level `power` of tauG1 is.
+
+       3.2 Anchors. The two top levels of tauG1 are checked against the powers of tau. If the points of a
+           level are the Lagrange evaluations, then for a polynomial f of lower degree than the size of
+           the level, sum f(w^j)*L_j = f(tau)*G1. With f(x) = 1 + z*x + ... + (z*x)^d for a random z of
+           the field, both sides have a closed form: the scalars are f(w^j) = ((z*w^j)^(d+1) - 1)/(z*w^j - 1)
+           and f(tau)*(z*tau - 1) = (z*tau)^(d+1) - 1 is checked with a pairing against U = z*tau*G2 - G2.
+           It is a multiexp of the level with scalars of the size of the field, with no FFT.
+
+            - Level `power`: d = N-1
+            - Level `power`+1: d = 2N-2. This level is written by `preparephase2` with the powers
+              0..2N-2, that are all the file has, and it is copied from a bigger file by `truncate`.
+              The polynomials of degree 2N-2 or less have the same result in both cases.
+
+    The pairings do not see the part of a point that is out of the subgroup of order r, so the results of
+    the multiexps are also checked to be in it.
+*/
+async function verify(tauFilename, logger) {
+    // The file is closed also when the verification stops because something does not match
+    return await closeFilesWhenDone((opened) => verifyPowersOfTau(opened, tauFilename, logger));
+}
+
+async function verifyPowersOfTau(opened, tauFilename, logger) {
+    // The points are read in pieces of some MB
+    const {fd, sections} = await binFileUtils__namespace.readBinFile(tauFilename, "ptau", 1, 1<<25, 1<<20);
+    opened(fd);
     const {curve, power, ceremonyPower} = await readPTauHeader(fd, sections);
     const contrs = await readContributions(fd, curve, sections);
+    const ctx = {curve, fd, sections, power, logger};
 
     if (logger) logger.debug("power: 2**" + power);
     // Verify Last contribution
@@ -2226,78 +2394,7 @@ async function verify(tauFilename, logger) {
     nextContributionHasher.update(curContr.responseHash);
 
     // Verify powers and compute nextChallengeHash
-
-    // await test();
-
-    // Verify Section tau*G1
-    if (logger) logger.debug("Verifying powers in tau*G1 section");
-    const rTau1 = await processSection(2, "G1", "tauG1", (2 ** power)*2-1, [0, 1], logger);
-    sr = await sameRatio$1(curve, rTau1.R1, rTau1.R2, curve.G2.g, curContr.tauG2);
-    if (sr !== true) {
-        if (logger) logger.error("tauG1 section. Powers do not match");
-        return false;
-    }
-    if (!curve.G1.eq(curve.G1.g, rTau1.singularPoints[0])) {
-        if (logger) logger.error("First element of tau*G1 section must be the generator");
-        return false;
-    }
-    if (!curve.G1.eq(curContr.tauG1, rTau1.singularPoints[1])) {
-        if (logger) logger.error("Second element of tau*G1 section does not match the one in the contribution section");
-        return false;
-    }
-
-    // await test();
-
-    // Verify Section tau*G2
-    if (logger) logger.debug("Verifying powers in tau*G2 section");
-    const rTau2 = await processSection(3, "G2", "tauG2", 2 ** power, [0, 1],  logger);
-    sr = await sameRatio$1(curve, curve.G1.g, curContr.tauG1, rTau2.R1, rTau2.R2);
-    if (sr !== true) {
-        if (logger) logger.error("tauG2 section. Powers do not match");
-        return false;
-    }
-    if (!curve.G2.eq(curve.G2.g, rTau2.singularPoints[0])) {
-        if (logger) logger.error("First element of tau*G2 section must be the generator");
-        return false;
-    }
-    if (!curve.G2.eq(curContr.tauG2, rTau2.singularPoints[1])) {
-        if (logger) logger.error("Second element of tau*G2 section does not match the one in the contribution section");
-        return false;
-    }
-
-    // Verify Section alpha*tau*G1
-    if (logger) logger.debug("Verifying powers in alpha*tau*G1 section");
-    const rAlphaTauG1 = await processSection(4, "G1", "alphatauG1", 2 ** power, [0], logger);
-    sr = await sameRatio$1(curve, rAlphaTauG1.R1, rAlphaTauG1.R2, curve.G2.g, curContr.tauG2);
-    if (sr !== true) {
-        if (logger) logger.error("alphaTauG1 section. Powers do not match");
-        return false;
-    }
-    if (!curve.G1.eq(curContr.alphaG1, rAlphaTauG1.singularPoints[0])) {
-        if (logger) logger.error("First element of alpha*tau*G1 section (alpha*G1) does not match the one in the contribution section");
-        return false;
-    }
-
-    // Verify Section beta*tau*G1
-    if (logger) logger.debug("Verifying powers in beta*tau*G1 section");
-    const rBetaTauG1 = await processSection(5, "G1", "betatauG1", 2 ** power, [0], logger);
-    sr = await sameRatio$1(curve, rBetaTauG1.R1, rBetaTauG1.R2, curve.G2.g, curContr.tauG2);
-    if (sr !== true) {
-        if (logger) logger.error("betaTauG1 section. Powers do not match");
-        return false;
-    }
-    if (!curve.G1.eq(curContr.betaG1, rBetaTauG1.singularPoints[0])) {
-        if (logger) logger.error("First element of beta*tau*G1 section (beta*G1) does not match the one in the contribution section");
-        return false;
-    }
-
-    //Verify Beta G2
-    const betaG2 = await processSectionBetaG2(logger);
-    if (!curve.G2.eq(curContr.betaG2, betaG2)) {
-        if (logger) logger.error("betaG2 element in betaG2 section does not match the one in the contribution section");
-        return false;
-    }
-
+    if (!await verifyPowers(ctx, curContr, nextContributionHasher)) return false;
 
     const nextContributionHash = nextContributionHasher.digest();
 
@@ -2329,18 +2426,8 @@ async function verify(tauFilename, logger) {
             "   snarkjs \"powersoftau preparephase2\" to prepare this file to be used in the phase2 ceremony."
         );
     } else {
-        let res;
-        res = await verifyLagrangeEvaluations("G1", 2, 12, "tauG1", logger);
-        if (!res) return false;
-        res = await verifyLagrangeEvaluations("G2", 3, 13, "tauG2", logger);
-        if (!res) return false;
-        res = await verifyLagrangeEvaluations("G1", 4, 14, "alphaTauG1", logger);
-        if (!res) return false;
-        res = await verifyLagrangeEvaluations("G1", 5, 15, "betaTauG1", logger);
-        if (!res) return false;
+        if (!await verifyLagrange(ctx, curContr)) return false;
     }
-
-    await fd.close();
 
     if (logger) logger.info("Powers of Tau Ok!");
 
@@ -2370,183 +2457,546 @@ async function verify(tauFilename, logger) {
         }
 
     }
+}
 
-    async function processSectionBetaG2(logger) {
-        const G = curve.G2;
-        const sG = G.F.n8*2;
-        const buffUv = new Uint8Array(sG);
+/*
+    Checks that the sections 2 to 6 have the powers of the last contribution (see 2. above), and gives
+    their points to the hasher as they are in a challenge file, to get the hash of the next challenge.
+*/
+async function verifyPowers(ctx, curContr, hasher) {
+    const {curve, fd, power, logger} = ctx;
+    const {G1, G2} = curve;
+    const sG1 = G1.F.n8*2;
+    const sG2 = G2.F.n8*2;
+    const N = 2 ** power;
 
-        if (!sections[6])  {
-            logger.error("File has no BetaG2 section");
-            throw new Error("File has no BetaG2 section");
-        }
-        if (sections[6].length>1) {
-            logger.error("File has no BetaG2 section");
-            throw new Error("File has more than one GetaG2 section");
-        }
-        fd.pos = sections[6][0].p;
+    const pTauG1 = sectionPos(ctx, 2, (2*N-1)*sG1);
+    const pTauG2 = sectionPos(ctx, 3, N*sG2);
+    const pAlphaTauG1 = sectionPos(ctx, 4, N*sG1);
+    const pBetaTauG1 = sectionPos(ctx, 5, N*sG1);
+    const pBetaG2 = sectionPos(ctx, 6);
 
-        const buff = await fd.read(sG);
-        const P = G.fromRprLEM(buff);
-
-        G.toRprUncompressed(buffUv, 0, P);
-        nextContributionHasher.update(buffUv);
-
-        return P;
+    // The scalars of the first N powers are kept, because the four sections use them
+    const scalars = new Uint8Array(N*4);
+    for (let i=0; i<scalars.byteLength; i += 1<<24) {
+        scalars.set(getRandomBytes(Math.min(1<<24, scalars.byteLength - i)), i);
     }
 
-    async function processSection(idSection, groupName, sectionName, nPoints, singularPointIndexes, logger) {
-        const MAX_CHUNK_SIZE = 1<<16;
+    let sr;
+
+    // Verify Section tau*G1
+    if (logger) logger.debug("Verifying powers in tau*G1 section");
+    const first1 = await fd.read(2*sG1, pTauG1);
+    if (!G1.eq(G1.g, G1.fromRprLEM(first1, 0))) {
+        if (logger) logger.error("First element of tau*G1 section must be the generator");
+        return false;
+    }
+    if (!G1.eq(curContr.tauG1, G1.fromRprLEM(first1, sG1))) {
+        if (logger) logger.error("Second element of tau*G1 section does not match the one in the contribution section");
+        return false;
+    }
+    // The N first points are the ones that the other sections are compared with
+    const rTau1Low = await processPoints("G1", "tauG1", pTauG1, 0, N, 2*N-1, true);
+    const rTau1High = await processPoints("G1", "tauG1", pTauG1, N, 2*N-1, 2*N-1, true);
+    const A = rTau1Low.R1;
+    const R1 = G1.add(rTau1Low.R1, rTau1High.R1);
+    const R2 = G1.add(rTau1Low.R2, rTau1High.R2);
+    if (!checkValidPoints(ctx, "tauG1", G1, [A, R1, R2])) return false;
+    sr = await sameRatio$1(curve, R1, R2, G2.g, curContr.tauG2);
+    if (sr !== true) {
+        if (logger) logger.error("tauG1 section. Powers do not match");
+        return false;
+    }
+
+    // Verify Section tau*G2
+    if (logger) logger.debug("Verifying powers in tau*G2 section");
+    const first2 = await fd.read(2*sG2, pTauG2);
+    if (!G2.eq(G2.g, G2.fromRprLEM(first2, 0))) {
+        if (logger) logger.error("First element of tau*G2 section must be the generator");
+        return false;
+    }
+    if (!G2.eq(curContr.tauG2, G2.fromRprLEM(first2, sG2))) {
+        if (logger) logger.error("Second element of tau*G2 section does not match the one in the contribution section");
+        return false;
+    }
+    const B = (await processPoints("G2", "tauG2", pTauG2, 0, N, N, false)).R1;
+    if (!checkValidPoints(ctx, "tauG2", G2, [B])) return false;
+    sr = await sameRatio$1(curve, G1.g, A, G2.g, B);
+    if (sr !== true) {
+        if (logger) logger.error("tauG2 section. Powers do not match");
+        return false;
+    }
+
+    // Verify Section alpha*tau*G1
+    if (logger) logger.debug("Verifying powers in alpha*tau*G1 section");
+    if (!G1.eq(curContr.alphaG1, G1.fromRprLEM(await fd.read(sG1, pAlphaTauG1), 0))) {
+        if (logger) logger.error("First element of alpha*tau*G1 section (alpha*G1) does not match the one in the contribution section");
+        return false;
+    }
+    const SA = (await processPoints("G1", "alphatauG1", pAlphaTauG1, 0, N, N, false)).R1;
+    if (!checkValidPoints(ctx, "alphaTauG1", G1, [SA])) return false;
+    sr = await sameRatio$1(curve, curContr.alphaG1, SA, G2.g, B);
+    if (sr !== true) {
+        if (logger) logger.error("alphaTauG1 section. Powers do not match");
+        return false;
+    }
+
+    // Verify Section beta*tau*G1
+    if (logger) logger.debug("Verifying powers in beta*tau*G1 section");
+    if (!G1.eq(curContr.betaG1, G1.fromRprLEM(await fd.read(sG1, pBetaTauG1), 0))) {
+        if (logger) logger.error("First element of beta*tau*G1 section (beta*G1) does not match the one in the contribution section");
+        return false;
+    }
+    const SB = (await processPoints("G1", "betatauG1", pBetaTauG1, 0, N, N, false)).R1;
+    if (!checkValidPoints(ctx, "betaTauG1", G1, [SB])) return false;
+    sr = await sameRatio$1(curve, A, SB, G2.g, curContr.betaG2);
+    if (sr !== true) {
+        if (logger) logger.error("betaTauG1 section. Powers do not match");
+        return false;
+    }
+
+    //Verify Beta G2
+    const betaG2 = G2.fromRprLEM(await fd.read(sG2, pBetaG2), 0);
+    const buffUv = new Uint8Array(sG2);
+    G2.toRprUncompressed(buffUv, 0, betaG2);
+    hasher.update(buffUv);
+    if (!G2.eq(curContr.betaG2, betaG2)) {
+        if (logger) logger.error("betaG2 element in betaG2 section does not match the one in the contribution section");
+        return false;
+    }
+
+    return true;
+
+    /*
+        Hashes the points [from, to) of a section and calculates their multiexp with the scalars.
+
+        A point i has a scalar if i < N, and in tauG1 (pairs) if i < 2N-2. The scalars of the points
+        before N are the ones that are kept, and the rest are new: [from, to) must not cross N.
+
+        R1: sum r_i*P_i
+        R2: sum r_i*P_(i+1)    Only with pairs
+    */
+    async function processPoints(groupName, sectionName, pSection, from, to, nPoints, pairs) {
         const G = curve[groupName];
         const sG = G.F.n8*2;
-        await binFileUtils__namespace.startReadUniqueSection(fd, sections, idSection);
-
-        const singularPoints = [];
+        const nScalars = pairs ? nPoints - 1 : nPoints;
+        const nTask = pointsPerTask(curve, N);
 
         let R1 = G.zero;
         let R2 = G.zero;
+        let nDone = from;
 
-        let lastBase = G.zero;
+        await runTasks(curve, Math.ceil((to - from) / nTask), 1, async (i) => {
+            const first = from + i*nTask;
+            const n = Math.min(nTask, to - first);
+            // Points of the piece that have a scalar. The last point of tauG1 does not start a pair
+            const nS = Math.max(Math.min(first + n, nScalars) - first, 0);
 
-        for (let i=0; i<nPoints; i += MAX_CHUNK_SIZE) {
-            if (logger) logger.debug(`points relations: ${sectionName}: ${i}/${nPoints} `);
-            const n = Math.min(nPoints - i, MAX_CHUNK_SIZE);
-            const bases = await fd.read(n*sG);
+            const buffBases = await fd.read(Math.max(n, pairs ? nS + 1 : nS)*sG, pSection + first*sG);
+            const buffScalars = (first + nS <= N) ? scalars.slice(first*4, (first + nS)*4) : getRandomBytes(nS*4);
 
-            const basesU = await G.batchLEMtoU(bases);
-            nextContributionHasher.update(basesU);
+            return await powersTask(curve, groupName, buffBases, buffScalars, n, pairs);
+        }, (res) => {
+            hasher.update(res.hashed);
+            R1 = G.add(R1, res.R1);
+            if (pairs) R2 = G.add(R2, res.R2);
 
-            const scalars = getRandomBytes(4*(n-1));
-
-            if (i>0) {
-                const firstBase = G.fromRprLEM(bases, 0);
-                const r = readUInt32BE(getRandomBytes(4), 0);
-
-                R1 = G.add(R1, G.timesScalar(lastBase, r));
-                R2 = G.add(R2, G.timesScalar(firstBase, r));
+            const nBefore = nDone;
+            nDone += res.hashed.byteLength / sG;
+            if ((logger) && (Math.floor(nBefore / POINTS_PER_LOG) != Math.floor(nDone / POINTS_PER_LOG))) {
+                logger.debug(`points relations: ${sectionName}: ${nDone}/${nPoints}`);
             }
+        });
 
-            const r1 = await G.multiExpAffine(bases.slice(0, (n-1)*sG), scalars);
-            const r2 = await G.multiExpAffine(bases.slice(sG), scalars);
-
-            R1 = G.add(R1, r1);
-            R2 = G.add(R2, r2);
-
-            lastBase = G.fromRprLEM( bases, (n-1)*sG);
-
-            for (let j=0; j<singularPointIndexes.length; j++) {
-                const sp = singularPointIndexes[j];
-                if ((sp >=i) && (sp < i+n)) {
-                    const P = G.fromRprLEM(bases, (sp-i)*sG);
-                    singularPoints.push(P);
-                }
-            }
-
-        }
-        await binFileUtils__namespace.endReadSection(fd);
-
-        return {
-            R1: R1,
-            R2: R2,
-            singularPoints: singularPoints
-        };
-
+        return {R1, R2};
     }
+}
 
-    async function verifyLagrangeEvaluations(gName, tauSection, lagrangeSection, sectionName, logger) {
+/*
+    Checks the sections 12 to 15: the Lagrange evaluations that `preparephase2` calculates (see 3. above)
+*/
+async function verifyLagrange(ctx, curContr) {
+    const {curve, fd, power, logger} = ctx;
+    const {G1, G2, Fr} = curve;
+    const sG1 = G1.F.n8*2;
+    const sG2 = G2.F.n8*2;
+    const N = 2 ** power;
 
-        if (logger) logger.debug(`Verifying phase2 calculated values ${sectionName}...`);
-        const G = curve[gName];
-        const sG = G.F.n8*2;
-
-        const seed= new Array(8);
-        for (let i=0; i<8; i++) {
-            seed[i] = readUInt32BE(getRandomBytes(4), 0);
-        }
-
-        for (let p=0; p<= power; p ++) {
-            const res = await verifyPower(p);
-            if (!res) return false;
-        }
-
-        if (tauSection == 2) {
-            const res = await verifyPower(power+1);
-            if (!res) return false;
-        }
-
-        return true;
-
-        async function verifyPower(p) {
-            if (logger) logger.debug(`Power ${p}...`);
-            const n8r = curve.Fr.n8;
-            const nPoints = 2 ** p;
-            let buff_r = new Uint32Array(nPoints);
-            let buffG;
-
-            let rng = new ffjavascript.ChaCha(seed);
-
-            if (logger) logger.debug(`Creating random numbers Powers${p}...`);
-            for (let i=0; i<nPoints; i++) {
-                if ((p == power+1)&&(i == nPoints-1)) {
-                    buff_r[i] = 0;
-                } else {
-                    buff_r[i] = rng.nextU32();
-                }
-            }
-
-            buff_r = new Uint8Array(buff_r.buffer, buff_r.byteOffset, buff_r.byteLength);
-
-            if (logger) logger.debug(`reading points Powers${p}...`);
-            await binFileUtils__namespace.startReadUniqueSection(fd, sections, tauSection);
-            buffG = new ffjavascript.BigBuffer(nPoints*sG);
-            if (p == power+1) {
-                await fd.readToBuffer(buffG, 0, (nPoints-1)*sG);
-                buffG.set(curve.G1.zeroAffine, (nPoints-1)*sG);
-            } else {
-                await fd.readToBuffer(buffG, 0, nPoints*sG);
-            }
-            await binFileUtils__namespace.endReadSection(fd, true);
-
-            const resTau = await G.multiExpAffine(buffG, buff_r, logger, sectionName + "_" + p);
-
-            buff_r = new ffjavascript.BigBuffer(nPoints * n8r);
-
-            rng = new ffjavascript.ChaCha(seed);
-
-            const buff4 = new Uint8Array(4);
-            const buff4V = new DataView(buff4.buffer);
-
-            if (logger) logger.debug(`Creating random numbers Powers${p}...`);
-            for (let i=0; i<nPoints; i++) {
-                if ((i != nPoints-1) || (p != power+1)) {
-                    buff4V.setUint32(0, rng.nextU32(), true);
-                    buff_r.set(buff4, i*n8r);
-                }
-            }
-
-            if (logger) logger.debug(`batchToMontgomery ${p}...`);
-            buff_r = await curve.Fr.batchToMontgomery(buff_r);
-            if (logger) logger.debug(`fft ${p}...`);
-            buff_r = await curve.Fr.fft(buff_r);
-            if (logger) logger.debug(`batchFromMontgomery ${p}...`);
-            buff_r = await curve.Fr.batchFromMontgomery(buff_r);
-
-            if (logger) logger.debug(`reading points Lagrange${p}...`);
-            await binFileUtils__namespace.startReadUniqueSection(fd, sections, lagrangeSection);
-            fd.pos += sG*((2 ** p)-1);
-            await fd.readToBuffer(buffG, 0, nPoints*sG);
-            await binFileUtils__namespace.endReadSection(fd, true);
-
-            const resLagrange = await G.multiExpAffine(buffG, buff_r, logger, sectionName + "_" + p + "_transformed");
-
-            if (!G.eq(resTau, resLagrange)) {
-                if (logger) logger.error("Phase2 caclutation does not match with powers of tau");
-                return false;
-            }
-
-            return true;
+    // The level p of a section starts at its point 2^p - 1
+    const nLevelPoints = {12: 4*N - 1, 13: 2*N - 1, 14: 2*N - 1, 15: 2*N - 1};
+    const pLagrange = {};
+    for (const id of [12, 13, 14, 15]) {
+        pLagrange[id] = sectionPos(ctx, id);
+        if (ctx.sections[id][0].size < nLevelPoints[id]*(id == 13 ? sG2 : sG1)) {
+            if (logger) logger.error(`Phase2 section ${id} does not have all its points`);
+            return false;
         }
     }
+    const pTauG1 = sectionPos(ctx, 2);
+    const pTauG2 = sectionPos(ctx, 3);
+
+    const readLagrange = (id, first, n) => fd.read(n*(id == 13 ? sG2 : sG1), pLagrange[id] + first*(id == 13 ? sG2 : sG1));
+    const readTauG1 = async (i) => G1.fromRprLEM(await fd.read(sG1, pTauG1 + i*sG1), 0);
+
+    // 3.1 Links
+
+    // The only Lagrange polynomial of the level 0 is 1
+    if (!(G1.eq(G1.g, G1.fromRprLEM(await readLagrange(12, 0, 1), 0))
+        && G2.eq(G2.g, G2.fromRprLEM(await readLagrange(13, 0, 1), 0))
+        && G1.eq(curContr.alphaG1, G1.fromRprLEM(await readLagrange(14, 0, 1), 0))
+        && G1.eq(curContr.betaG1, G1.fromRprLEM(await readLagrange(15, 0, 1), 0)))) {
+        return lagrangeError("level 0");
+    }
+
+    // Sums of all the levels
+    let S1 = G1.zero;
+    let S2 = G2.zero;
+    let SA = G1.zero;
+    let SB = G1.zero;
+    let E = G1.zero;
+
+    for (let p=0; p<=power; p++) {
+        if (logger) logger.debug(`Verifying phase2 calculated values: level ${p}/${power}`);
+        const n = 2 ** p;
+        const nTask = pointsPerTask(curve, n);
+
+        let levelS1 = G1.zero;
+        let levelE = G1.zero;
+        let nDone = 0;
+
+        await runTasks(curve, Math.ceil(n / nTask), 5, async (i) => {
+            const first = i*nTask;
+            const m = Math.min(nTask, n - first);
+            // A level of one point is checked as it is: a random scalar could be zero
+            const r = (n == 1) ? Uint8Array.of(1, 0, 0, 0) : getRandomBytes(m*4);
+
+            const reads = [
+                readLagrange(12, n - 1 + first, m),
+                readLagrange(13, n - 1 + first, m),
+                readLagrange(14, n - 1 + first, m),
+                readLagrange(15, n - 1 + first, m),
+            ];
+            if (p < power) reads.push(readLagrange(12, 2*n - 1 + 2*first, 2*m));
+            const buffs = await Promise.all(reads);
+
+            const tasks = [
+                multiExpTask(curve, "G1", buffs[0], r.slice(), 4),
+                multiExpTask(curve, "G2", buffs[1], r.slice(), 4),
+                multiExpTask(curve, "G1", buffs[2], r.slice(), 4),
+                multiExpTask(curve, "G1", buffs[3], r.slice(), 4),
+            ];
+            if (p < power) tasks.push(multiExpTask(curve, "G1", buffs[4], interleaveZeros(r), 4));
+            return await Promise.all(tasks);
+        }, (res) => {
+            levelS1 = G1.add(levelS1, res[0]);
+            S2 = G2.add(S2, res[1]);
+            SA = G1.add(SA, res[2]);
+            SB = G1.add(SB, res[3]);
+            if (p < power) levelE = G1.add(levelE, res[4]);
+
+            const nBefore = nDone;
+            nDone += nTask;
+            if ((logger) && (Math.floor(nBefore / POINTS_PER_LOG) != Math.floor(nDone / POINTS_PER_LOG))) {
+                logger.debug(`phase2 calculated values: level ${p}: ${nDone}/${n}`);
+            }
+        });
+
+        if (p < power) {
+            // 2*E = (tau^n + 1)*S1
+            const tauN1G2 = G2.add(G2.fromRprLEM(await fd.read(sG2, pTauG2 + n*sG2), 0), G2.g);
+            if (await sameRatio$1(curve, levelS1, G1.double(levelE), G2.g, tauN1G2) !== true) return lagrangeError(`tauG1 (levels ${p} and ${p+1})`);
+        }
+
+        S1 = G1.add(S1, levelS1);
+        E = G1.add(E, levelE);
+    }
+
+    if (!checkValidPoints(ctx, "phase2 tauG1", G1, [S1, E])) return false;
+    if (!checkValidPoints(ctx, "phase2 tauG2", G2, [S2])) return false;
+    if (!checkValidPoints(ctx, "phase2 alphaTauG1", G1, [SA])) return false;
+    if (!checkValidPoints(ctx, "phase2 betaTauG1", G1, [SB])) return false;
+
+    if (await sameRatio$1(curve, G1.g, S1, G2.g, S2) !== true) return lagrangeError("tauG1 and tauG2");
+    if (await sameRatio$1(curve, curContr.alphaG1, SA, G2.g, S2) !== true) return lagrangeError("alphaTauG1");
+    if (await sameRatio$1(curve, S1, SB, G2.g, curContr.betaG2) !== true) return lagrangeError("betaTauG1");
+
+    // 3.2 Anchors
+    if (power > Fr.s) throw new Error(`The curve does not have a domain of 2**${power+1} points`);
+
+    // In the domain of a curve whose field has roots of unity only up to 2^power, the level power+1
+    // is evaluated in the N-th roots of unity and in the same roots multiplied by the shift
+    const topDomains = (power < Fr.s) ? [{n: 2*N, shift: Fr.one, root: Fr.w[power+1]}] : [{n: N, shift: Fr.one, root: Fr.w[power]}, {n: N, shift: Fr.shift, root: Fr.w[power]}];
+
+    let z, zN, z2N1, U, segments, topSegments;
+    do {
+        z = Fr.random();
+        zN = Fr.exp(z, N);
+        z2N1 = Fr.exp(z, 2*N - 1);
+        U = G2.sub(G2.timesFr(curContr.tauG2, z), G2.g);
+
+        // f(x) = ((z*x)^N - 1) / (z*x - 1)
+        segments = [{first: N - 1, n: N, x: z, root: Fr.w[power], c: Fr.sub(zN, Fr.one), t: Fr.zero}];
+
+        // f(x) = ((z*x)^(2N-1) - 1) / (z*x - 1) = ((z*x)^2N - 1) / (z*x - 1) - (z*x)^(2N-1), and x^2N is 1 or shift^2N
+        topSegments = [];
+        let first = 2*N - 1;
+        for (const domain of topDomains) {
+            const x = Fr.mul(z, domain.shift);
+            topSegments.push({first: first, n: domain.n, x: x, root: domain.root, c: Fr.sub(Fr.exp(x, 2*N), Fr.one), t: Fr.exp(x, 2*N - 1)});
+            first += domain.n;
+        }
+        // z*x is never 1 in the points of the domain if these are not zero
+    } while (G2.isZero(U) || segments.concat(topSegments).some((s) => Fr.isZero(s.c)));
+
+    if (logger) logger.debug(`Verifying phase2 calculated values: tauG1 level ${power} against the powers of tau`);
+    const V = await lagrangeMultiExp(ctx, pLagrange[12], segments, `level ${power}`);
+    if (!checkValidPoints(ctx, `phase2 tauG1 (level ${power})`, G1, [V])) return false;
+    // V*(z*tau - 1) = (z*tau)^N - 1
+    const tauN = await readTauG1(N);
+    if (await sameRatio$1(curve, V, G1.sub(G1.timesFr(tauN, zN), G1.g), G2.g, U) !== true) return lagrangeError(`tauG1 (level ${power})`);
+
+    if (logger) logger.debug(`Verifying phase2 calculated values: tauG1 level ${power+1} against the powers of tau`);
+    const VTop = await lagrangeMultiExp(ctx, pLagrange[12], topSegments, `level ${power+1}`);
+    if (!checkValidPoints(ctx, `phase2 tauG1 (level ${power+1})`, G1, [VTop])) return false;
+    // VTop*(z*tau - 1) = (z*tau)^(2N-1) - 1, and tau^(2N-1) is tau^(2N-2) of tauG1 with tau of tauG2
+    const tauLast = await readTauG1(2*N - 2);
+    if (G1.isZero(VTop) || G1.isZero(tauLast)) return lagrangeError(`tauG1 (level ${power+1})`);
+    if (await curve.pairingEq(VTop, U, G1.neg(G1.timesFr(tauLast, z2N1)), curContr.tauG2, G1.g, G2.g) !== true) return lagrangeError(`tauG1 (level ${power+1})`);
+
+    return true;
+
+    function lagrangeError(where) {
+        if (logger) logger.error(`Phase2 calculation does not match with powers of tau: ${where}`);
+        return false;
+    }
+}
+
+/*
+    Multiexp of Lagrange points of tauG1 with the evaluations of a polynomial in their domain.
+
+    Each segment is a range of n points of the section, starting at the point `first`. The scalar of
+    its point j is  c/(x*root^j - 1) - t*root^(-j)
+*/
+async function lagrangeMultiExp(ctx, pSection, segments, name) {
+    const {curve, fd, logger} = ctx;
+    const {G1, Fr} = curve;
+    const sG1 = G1.F.n8*2;
+
+    let V = G1.zero;
+    let nDone = 0;
+    const nTotal = segments.reduce((acc, s) => acc + s.n, 0);
+
+    for (const s of segments) {
+        // The segments and the tasks have a power of two of points
+        const nTask = Math.min(pointsPerTask(curve, s.n), s.n);
+        const rootInv = Fr.inv(s.root);
+        // The constants that the tasks start with
+        const buffK = repeatBuffer(Fr.neg(Fr.inv(s.c)), nTask);
+        const buffOnes = repeatBuffer(Fr.one, nTask);
+
+        await runTasks(curve, s.n / nTask, 1, async (i) => {
+            const j = i*nTask;
+            const buffBases = await fd.read(nTask*sG1, pSection + (s.first + j)*sG1);
+            return await lagrangeTask(curve, buffBases, buffK, buffOnes, Fr.mul(s.x, Fr.exp(s.root, j)), s.root, Fr.mul(s.t, Fr.exp(rootInv, j)), rootInv);
+        }, (res) => {
+            V = G1.add(V, res);
+
+            const nBefore = nDone;
+            nDone += nTask;
+            if ((logger) && (Math.floor(nBefore / POINTS_PER_LOG) != Math.floor(nDone / POINTS_PER_LOG))) {
+                logger.debug(`phase2 calculated values: tauG1 ${name}: ${nDone}/${nTotal}`);
+            }
+        });
+    }
+
+    return V;
+}
+
+/*
+    Task of a thread for a piece of n Lagrange points: calculates the scalars and their multiexp.
+
+    The scalar of the point i is   c/(first*inc^i - 1) - tFirst*tInc^i
+
+    buffK:     n times -1/c
+    buffOnes:  n times 1
+*/
+async function lagrangeTask(curve, buffBases, buffK, buffOnes, first, inc, tFirst, tInc) {
+    const {G1, Fr} = curve;
+    const n8r = Fr.n8;
+    const n = buffBases.byteLength / (G1.F.n8*2);
+
+    const task = [
+        {cmd: "ALLOCSET", var: 0, buff: buffBases},
+        {cmd: "ALLOCSET", var: 1, buff: buffK},
+        {cmd: "ALLOCSET", var: 2, buff: buffK},
+        {cmd: "ALLOCSET", var: 3, buff: buffOnes},
+        {cmd: "ALLOCSET", var: 4, buff: first},
+        {cmd: "ALLOCSET", var: 5, buff: inc},
+        {cmd: "ALLOCSET", var: 6, buff: tFirst},
+        {cmd: "ALLOCSET", var: 7, buff: tInc},
+        {cmd: "ALLOC", var: 8, len: G1.F.n8*3},
+        // The batch inverse and the multiexp take memory while they run. It must be the last one that is allocated
+        {cmd: "ALLOC", var: 9, len: Math.max(multiExpScratch(G1, n, n8r), (n+1)*n8r)},
+        // fftJoin(a, b, w) leaves a + w*b in a and a - w*b in b. Here w = first*inc^i
+        // var 2:  -1/c + w/c = (w - 1)/c
+        {cmd: "CALL", fnName: "frm_fftJoin", params: [{var: 1}, {var: 2}, {val: n}, {var: 4}, {var: 5}]},
+        // var 1:  c/(w - 1)
+        {cmd: "CALL", fnName: "frm_batchInverse", params: [{var: 2}, {val: n8r}, {val: n}, {var: 1}, {val: n8r}]},
+        // var 3:  c/(w - 1) - tFirst*tInc^i
+        {cmd: "CALL", fnName: "frm_fftJoin", params: [{var: 1}, {var: 3}, {val: n}, {var: 6}, {var: 7}]},
+        {cmd: "CALL", fnName: "frm_batchFromMontgomery", params: [{var: 3}, {val: n}, {var: 3}]},
+        {cmd: "CALL", fnName: "g1m_multiexpAffine", params: [{var: 0}, {var: 3}, {val: n8r}, {val: n}, {var: 8}]},
+        {cmd: "GET", out: 0, var: 8, len: G1.F.n8*3}
+    ];
+
+    const res = await curve.tm.queueAction(task, transferList(buffBases));
+
+    return res[0];
+}
+
+/*
+    Task of a thread for a piece of a section of powers:
+        R1:      Multiexp of the points with the scalars (32 bits each)
+        R2:      With pairs, multiexp of the points that follow them with the same scalars
+        hashed:  The nHash first points as they are in a challenge file (uncompressed)
+*/
+async function powersTask(curve, groupName, buffBases, buffScalars, nHash, pairs) {
+    const G = curve[groupName];
+    const sG = G.F.n8*2;
+    const prefix = groupName.toLowerCase() + "m";
+    const n = buffScalars.byteLength / 4;
+
+    const task = [
+        {cmd: "ALLOCSET", var: 0, buff: buffBases},
+        {cmd: "ALLOCSET", var: 1, buff: buffScalars},
+        {cmd: "ALLOC", var: 2, len: G.F.n8*3},
+        {cmd: "ALLOC", var: 3, len: G.F.n8*3},
+        {cmd: "ALLOC", var: 4, len: nHash*sG},
+        // The multiexp takes memory while it runs. It must be the last one that is allocated
+        {cmd: "ALLOC", var: 5, len: multiExpScratch(G, n, 4)},
+        {cmd: "CALL", fnName: prefix + "_multiexpAffine", params: [{var: 0}, {var: 1}, {val: 4}, {val: n}, {var: 2}]},
+    ];
+    if (pairs) {
+        task.push({cmd: "CALL", fnName: prefix + "_multiexpAffine", params: [{var: 0, offset: sG}, {var: 1}, {val: 4}, {val: n}, {var: 3}]});
+    }
+    task.push({cmd: "CALL", fnName: prefix + "_batchLEMtoU", params: [{var: 0}, {val: nHash}, {var: 4}]});
+    task.push({cmd: "GET", out: 0, var: 2, len: G.F.n8*3});
+    task.push({cmd: "GET", out: 1, var: 3, len: G.F.n8*3});
+    task.push({cmd: "GET", out: 2, var: 4, len: nHash*sG});
+
+    const res = await curve.tm.queueAction(task, transferList(buffBases, buffScalars));
+
+    return {R1: res[0], R2: res[1], hashed: res[2]};
+}
+
+// Task of a thread with the multiexp of some points
+async function multiExpTask(curve, groupName, buffBases, buffScalars, sScalar) {
+    const G = curve[groupName];
+    const n = buffScalars.byteLength / sScalar;
+
+    const task = [
+        {cmd: "ALLOCSET", var: 0, buff: buffBases},
+        {cmd: "ALLOCSET", var: 1, buff: buffScalars},
+        {cmd: "ALLOC", var: 2, len: G.F.n8*3},
+        // The multiexp takes memory while it runs. It must be the last one that is allocated
+        {cmd: "ALLOC", var: 3, len: multiExpScratch(G, n, sScalar)},
+        {cmd: "CALL", fnName: groupName.toLowerCase() + "m_multiexpAffine", params: [{var: 0}, {var: 1}, {val: sScalar}, {val: n}, {var: 2}]},
+        {cmd: "GET", out: 0, var: 2, len: G.F.n8*3}
+    ];
+
+    const res = await curve.tm.queueAction(task, transferList(buffBases, buffScalars));
+
+    return res[0];
+}
+
+/*
+    Memory that the multiexp of wasmcurves takes from the free memory of the thread while it runs: a byte
+    for each point and window of the scalars, and the table of points of a window. A thread keeps free as
+    many bytes as the last ones that it allocated, so allocating this size leaves the room for them.
+
+    The window that the multiexp chooses is not known here. These are the sizes of the extreme ones:
+    2 bits for the number of windows, and 17 bits for the table.
+*/
+function multiExpScratch(G, nPoints, sScalar) {
+    return (sScalar*4 + 2)*nPoints + (1 << 17)*G.F.n8*3;
+}
+
+// Points of each task for a set of nPoints, so that every thread has one task at least: a power of two
+function pointsPerTask(curve, nPoints) {
+    let n = MIN_POINTS_PER_TASK;
+    while ((n < MAX_POINTS_PER_TASK) && (n*2*curve.tm.concurrency <= nPoints)) n *= 2;
+    return n;
+}
+
+// The buffers that are given to a thread without a copy. They can not be used after the task is queued
+function transferList(...buffs) {
+    return buffs.filter((buff) => buff.byteLength > 0).map((buff) => buff.buffer);
+}
+
+// Scalars for the multiexp of the even points: r_0, 0, r_1, 0, ...
+function interleaveZeros(buffScalars) {
+    const r = new Uint32Array(buffScalars.buffer, buffScalars.byteOffset, buffScalars.byteLength / 4);
+    const res = new Uint32Array(r.length*2);
+    for (let i=0; i<r.length; i++) res[2*i] = r[i];
+    return new Uint8Array(res.buffer);
+}
+
+/*
+    Runs the tasks 0..nTasks-1 and handles their results in order.
+
+    start(i):     Starts the task i and returns the promise of its result
+    done(result): Called with the result of each task, in order
+
+    Only some tasks are in flight, so that the memory that they take is limited. They are three tasks
+    of a thread for each thread, because the slow cores hold the first ones while the fast ones go on with
+    the rest. threadTasks is the number of tasks of a thread that each task starts.
+*/
+async function runTasks(curve, nTasks, threadTasks, start, done) {
+    const maxInFlight = Math.max(Math.ceil(curve.tm.concurrency*3 / threadTasks), 1);
+    const inFlight = [];
+
+    try {
+        for (let i=0; i<nTasks; i++) {
+            if (inFlight.length == maxInFlight) await done(await inFlight.shift());
+            const p = start(i);
+            // Its error is thrown when its result is awaited
+            p.catch(() => {});
+            inFlight.push(p);
+        }
+        while (inFlight.length > 0) await done(await inFlight.shift());
+    } finally {
+        // After an error, the tasks that are in flight still read the file
+        await Promise.allSettled(inFlight);
+    }
+}
+
+/*
+    The pairings do not see the part of a point that is out of the subgroup of order r, and they give no
+    guarantee for a point that is out of the curve. The points of the file are not checked one by one:
+    the results of their multiexps are, which fail for a point with a part out of the subgroup unless the
+    order of that part divides its scalar.
+*/
+function checkValidPoints(ctx, name, G, points) {
+    for (const P of points) {
+        if (G.isZero(P)) continue;
+        const A = G.toAffine(P);
+        if (!G.op1Bool("_inCurveAffine", A) || !G.isZero(G.timesScalar(A, ctx.curve.r))) {
+            if (ctx.logger) ctx.logger.error(`${name}: there are points that are not in the curve or in the subgroup of order r`);
+            return false;
+        }
+    }
+    return true;
+}
+
+// Position in the file of a section that must be there once and, with size, have that number of bytes
+function sectionPos(ctx, idSection, size) {
+    const {fd, sections} = ctx;
+    if (!sections[idSection]) throw new Error(fd.fileName + ": Missing section " + idSection);
+    if (sections[idSection].length > 1) throw new Error(fd.fileName + ": Section Duplicated " + idSection);
+    if ((typeof size !== "undefined") && (sections[idSection][0].size != size)) {
+        throw new Error(`${fd.fileName}: Invalid size of section ${idSection}`);
+    }
+    return sections[idSection][0].p;
 }
 
 /*

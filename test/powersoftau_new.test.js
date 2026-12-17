@@ -8,6 +8,7 @@ import * as binFileUtils from "@iden3/binfileutils";
 import { blake2b } from "@noble/hashes/blake2b";
 import { getCurveFromName } from "../src/curves.js";
 import * as ptauUtils from "../src/powersoftau_utils.js";
+import firstChallengeTable from "../src/powersoftau_first_challenges.js";
 import * as misc from "../src/misc.js";
 
 describe("powersoftau new", function () {
@@ -104,6 +105,7 @@ describe("powersoftau new", function () {
                     assert.equal(hash.constructor, Uint8Array);
                     assert.equal(toHex(hash), firstChallengeHashes[curveName][power]);
                     assert.equal(toHex(ptauUtils.calculateFirstChallengeHash(curve, power)), firstChallengeHashes[curveName][power]);
+                    assert.equal(toHex(ptauUtils.computeFirstChallengeHash(curve, power)), firstChallengeHashes[curveName][power]);
 
                     await assertNewAccumulator(fileName, curve, power);
 
@@ -121,10 +123,30 @@ describe("powersoftau new", function () {
                 const browser = process.browser;
                 process.browser = true;
                 try {
-                    assert.equal(toHex(ptauUtils.calculateFirstChallengeHash(curve, 17)), firstChallengeHashes[curveName][17]);
+                    assert.equal(toHex(ptauUtils.computeFirstChallengeHash(curve, 17)), firstChallengeHashes[curveName][17]);
                 } finally {
                     process.browser = browser;
                 }
+            });
+
+            // The hash of the first challenge is not calculated for the usual powers: it is taken from a table
+            it("the table of hashes of the first challenge has the ones that are calculated", async () => {
+                assert.deepEqual(Object.keys(firstChallengeTable[curveName]).map(Number), Array.from({length: 28}, (_, i) => i + 1));
+
+                for (let power=1; power<=28; power++) {
+                    const hash = ptauUtils.calculateFirstChallengeHash(curve, power);
+                    assert.equal(hash.constructor, Uint8Array);
+                    assert.equal(hash.length, 64);
+                    assert.equal(toHex(hash), firstChallengeTable[curveName][power]);
+
+                    // The big ones take minutes to calculate
+                    if (power <= 16) assert.equal(toHex(ptauUtils.computeFirstChallengeHash(curve, power)), toHex(hash), `power ${power}`);
+                }
+            });
+
+            it("the hash of the first challenge of a power that is not in the table is calculated", async () => {
+                assert.equal(Object.prototype.hasOwnProperty.call(firstChallengeTable[curveName], 0), false);
+                assert.equal(toHex(ptauUtils.calculateFirstChallengeHash(curve, 0)), toHex(ptauUtils.computeFirstChallengeHash(curve, 0)));
             });
         });
     }
