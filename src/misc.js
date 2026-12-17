@@ -161,7 +161,10 @@ export function askEntropy() {
 export function getRandomBytes(n) {
     let array = new Uint8Array(n);
     if (process.browser) { // Supported
-        globalThis.crypto.getRandomValues(array);
+        // A browser gives 65536 bytes at most in each call
+        for (let i=0; i<n; i+=65536) {
+            globalThis.crypto.getRandomValues(array.subarray(i, Math.min(n, i + 65536)));
+        }
     } else { // NodeJS
         crypto.randomFillSync(array);
     }
