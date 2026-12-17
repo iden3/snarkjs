@@ -22,6 +22,7 @@ import { blake2b } from "@noble/hashes/blake2b";
 import * as keyPair from "./keypair.js";
 import * as misc from "./misc.js";
 import { getCurveFromQ } from "./curves.js";
+import firstChallengeHashes from "./powersoftau_first_challenges.js";
 
 export async function writePTauHeader(fd, curve, power, ceremonyPower) {
     // Write the header
@@ -314,7 +315,24 @@ export const POINTS_PER_BLOCK = 1 << 16;
 // Number of points between two messages of progress
 export const POINTS_PER_LOG = 1 << 24;
 
+/*
+    Hash of the first challenge of a ceremony: the one where every point is the generator.
+
+    It only depends on the curve and on the power of the ceremony, and calculating it means hashing
+    the whole challenge (155 GB for bls12381 and a power of 28), so the hashes of the usual ceremonies
+    are taken from a table. See powersoftau_first_challenges.js
+*/
 export function calculateFirstChallengeHash(curve, power, logger) {
+    const hashes = firstChallengeHashes[curve.name];
+    if (hashes && Object.prototype.hasOwnProperty.call(hashes, power)) {
+        return misc.hex2ByteArray(hashes[power]);
+    }
+
+    return computeFirstChallengeHash(curve, power, logger);
+}
+
+// Calculates the hash of the first challenge by hashing all of it
+export function computeFirstChallengeHash(curve, power, logger) {
     if (logger) logger.debug("Calculating First Challenge Hash");
 
     // The challenge of a power of 28 has more than 100 GB
