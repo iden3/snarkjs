@@ -41,7 +41,8 @@ export default async function beacon(zkeyNameOld, zkeyNameNew, name, beaconHashS
     }
 
     numIterationsExp = parseInt(numIterationsExp);
-    if ((numIterationsExp<10)||(numIterationsExp>63)) {
+    // parseInt returns NaN if it is not a number, and every comparison with NaN is false
+    if (isNaN(numIterationsExp)||(numIterationsExp<10)||(numIterationsExp>63)) {
         if (logger) logger.error("Invalid numIterationsExp. (Must be between 10 and 63)");
         return false;
     }

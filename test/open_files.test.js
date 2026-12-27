@@ -78,4 +78,18 @@ describe("Open files", function () {
         await assert.rejects(snarkjs.groth16.prove(zkeyContributed, path.join("test", "circuit2", "witness.wtns")), /Invalid witness length/);
         await assertOpenFiles(before);
     });
+
+    it("powersoftau beacon closes its file when the file has been reduced", async () => {
+        const ptauNew = path.join(dir, "pot.ptau");
+        const ptauPrepared = path.join(dir, "prepared.ptau");
+        await snarkjs.powersOfTau.newAccumulator(curve, 3, ptauNew);
+        await snarkjs.powersOfTau.preparePhase2(ptauNew, ptauPrepared);
+        await snarkjs.powersOfTau.truncate(ptauPrepared, path.join(dir, "pot_"));
+
+        const before = openFiles();
+
+        assert.equal(await snarkjs.powersOfTau.beacon(path.join(dir, "pot_02.ptau"), path.join(dir, "beacon.ptau"), "Test", "0102", 10), false);
+
+        await assertOpenFiles(before);
+    });
 });

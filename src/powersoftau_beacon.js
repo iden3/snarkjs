@@ -36,7 +36,8 @@ export default async function beacon(oldPtauFilename, newPTauFilename, name,  be
     }
 
     numIterationsExp = parseInt(numIterationsExp);
-    if ((numIterationsExp<10)||(numIterationsExp>63)) {
+    // parseInt returns NaN if it is not a number, and every comparison with NaN is false
+    if (isNaN(numIterationsExp)||(numIterationsExp<10)||(numIterationsExp>63)) {
         if (logger) logger.error("Invalid numIterationsExp. (Must be between 10 and 63)");
         return false;
     }
@@ -46,6 +47,7 @@ export default async function beacon(oldPtauFilename, newPTauFilename, name,  be
     const {curve, power, ceremonyPower} = await utils.readPTauHeader(fdOld, sections);
     if (power != ceremonyPower) {
         if (logger) logger.error("This file has been reduced. You cannot contribute into a reduced file.");
+        await fdOld.close();
         return false;
     }
     if (sections[12]) {
