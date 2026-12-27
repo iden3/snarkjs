@@ -837,7 +837,11 @@ async function powersOfTauBeacon(params, options) {
     if (options.verbose) Logger.setLogLevel("DEBUG");
 
     // Discard hashResponse
-    await powersOfTau.beacon(oldPtauName, newPtauName, options.name, beaconHashStr, numIterationsExp, logger);
+    const res = await powersOfTau.beacon(oldPtauName, newPtauName, options.name, beaconHashStr, numIterationsExp, logger);
+
+    // beacon logs the error and returns false when it can not apply the beacon, for example when
+    // the beacon hash is not valid
+    if (res === false) return 1;
 
     return 0;
 }
@@ -1097,7 +1101,11 @@ async function zkeyBeacon(params, options) {
     if (options.verbose) Logger.setLogLevel("DEBUG");
 
     // Discard contribuionHash
-    await zkey.beacon(zkeyOldName, zkeyNewName, options.name, beaconHashStr, numIterationsExp, logger);
+    const res = await zkey.beacon(zkeyOldName, zkeyNewName, options.name, beaconHashStr, numIterationsExp, logger);
+
+    // beacon logs the error and returns false when it can not apply the beacon, for example when
+    // the beacon hash is not valid
+    if (res === false) return 1;
 
     return 0;
 }

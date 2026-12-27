@@ -285,7 +285,7 @@ export async function rngFromBeaconParams(beaconHash, numIterationsExp) {
 export function hex2ByteArray(s) {
     if (s instanceof Uint8Array) return s;
     if (s.slice(0,2) == "0x") s= s.slice(2);
-    return new Uint8Array(s.match(/[\da-f]{2}/gi).map(function (h) {
+    return new Uint8Array((s.match(/[\da-f]{2}/gi) || []).map(function (h) {
         return parseInt(h, 16);
     }));
 }
